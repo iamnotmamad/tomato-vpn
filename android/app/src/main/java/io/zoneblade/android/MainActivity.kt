@@ -130,6 +130,17 @@ class MainActivity : Activity() {
     private lateinit var deviceStatusSummary: TextView
     private lateinit var deviceBadge: ImageView
     private lateinit var featuresList: LinearLayout
+    private lateinit var homeScroll: ScrollView
+    private lateinit var settingsContainer: FrameLayout
+    private lateinit var homeTab: TextView
+    private lateinit var settingsTab: TextView
+    private lateinit var settingsExtra: LinearLayout
+    private var settingsBuilt = false
+    private var lastFeaturesSignature = ""
+    private var lastAccountSignature = ""
+    private var cachedApps: List<AppEntry>? = null
+    private val appIconCache = LruCache<String, Drawable>(128)
+    private val appIconLoading = HashSet<String>()
     private var autoConnectTried = false
     private val flagCache = LruCache<String, Bitmap>(32)
     private val countryRows = LinkedHashMap<String, LinearLayout>()
@@ -184,7 +195,34 @@ class MainActivity : Activity() {
             root,
             ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
         )
-        setContentView(scroll)
+        homeScroll = scroll
+        val shell = FrameLayout(this)
+        shell.layoutDirection = Loc.direction()
+        shell.addView(scroll, FrameLayout.LayoutParams(-1, -1))
+        settingsContainer = FrameLayout(this)
+        settingsContainer.layoutDirection = Loc.direction()
+        settingsContainer.setBackgroundColor(BG)
+        settingsContainer.visibility = View.GONE
+        shell.addView(settingsContainer, FrameLayout.LayoutParams(-1, -1))
+        val tabBar = LinearLayout(this)
+        tabBar.orientation = LinearLayout.HORIZONTAL
+        tabBar.layoutDirection = Loc.direction()
+        tabBar.setPadding(dp(6), dp(6), dp(6), dp(6))
+        tabBar.background = rounded(PANEL_ALT, 22, BORDER_STRONG)
+        tabBar.elevation = dp(10).toFloat()
+        homeTab = textView(t("tab_home"), 14f, TEXT, weight = 2)
+        settingsTab = textView(t("tab_settings"), 14f, MUTED, weight = 2)
+        for ((tab, index) in listOf(homeTab to 0, settingsTab to 1)) {
+            tab.gravity = Gravity.CENTER
+            tab.isClickable = true
+            tab.setOnClickListener { selectTab(index) }
+            tabBar.addView(tab, LinearLayout.LayoutParams(0, dp(46), 1f))
+        }
+        shell.addView(tabBar, FrameLayout.LayoutParams(-1, dp(58), Gravity.BOTTOM).apply {
+            marginStart = dp(16); marginEnd = dp(16); bottomMargin = dp(14)
+        })
+        setContentView(shell)
+        selectTab(0)
 
         // -----------------------------------------------------------------
         // Header
@@ -249,7 +287,7 @@ class MainActivity : Activity() {
 
         val guideButton = iconButton("shield_check", ACCENT_SOFT) { showGuideDialog(false) }
         header.addView(guideButton)
-        val settingsButton = iconButton("settings", TEXT) { showSettingsDialog() }
+        val settingsButton = iconButton("settings", TEXT) { selectTab(1) }
         header.addView(
             settingsButton,
             LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginStart = dp(6) },
@@ -541,6 +579,64 @@ class MainActivity : Activity() {
         root.addView(quickCard, cardParams(14))
         entranceViews.add(quickCard)
 
+        // Arman-style mode selector + unlimited traffic card
+        val modeRow = LinearLayout(this)
+        modeRow.orientation = LinearLayout.HORIZONTAL
+        modeRow.layoutDirection = Loc.direction()
+        modeRow.setPadding(dp(5), dp(5), dp(5), dp(5))
+        modeRow.background = rounded(PANEL_ALT, 26, BORDER)
+        fun modeChip(label: String, active: Boolean, action: () -> Unit): TextView {
+            val chip = textView(label, 12.5f, if (active) TEXT else MUTED, weight = 2)
+            chip.gravity = Gravity.CENTER
+            chip.isClickable = true
+            if (active) chip.background = rounded(CARD_ACTIVE, 21, BORDER_STRONG)
+            chip.setOnClickListener { action() }
+            return chip
+        }
+        modeRow.addView(modeChip(t("mode_all_apps"), store.perAppMode == PER_APP_OFF) {
+            store.perAppMode = PER_APP_OFF; reloadVpnIfRunning(); recreate()
+        }, LinearLayout.LayoutParams(0, dp(42), 1f))
+        modeRow.addView(modeChip(t("mode_selected_apps"), store.perAppMode == PER_APP_ONLY) {
+            Thread {
+                val apps = loadLaunchableApps()
+                main.post {
+                    if (isFinishing || isDestroyed) return@post
+                    showPerAppPickerDialog(apps, store.perAppPackages) { updated ->
+                        if (updated.isNotEmpty()) {
+                            store.perAppPackages = updated
+                            store.perAppMode = PER_APP_ONLY
+                            reloadVpnIfRunning(); recreate()
+                        }
+                    }
+                }
+            }.start()
+        }, LinearLayout.LayoutParams(0, dp(42), 1f))
+        modeRow.addView(modeChip(t("mode_proxy"), false) { selectTab(1) },
+            LinearLayout.LayoutParams(0, dp(42), 1f))
+        root.addView(modeRow, cardParams(14))
+
+        val unlimitedCard = card()
+        val unlimitedRow = LinearLayout(this)
+        unlimitedRow.orientation = LinearLayout.HORIZONTAL
+        unlimitedRow.gravity = Gravity.CENTER_VERTICAL
+        unlimitedRow.layoutDirection = Loc.direction()
+        val infinity = textView("∞", 34f, ACCENT_SOFT, weight = 3)
+        infinity.gravity = Gravity.CENTER
+        infinity.background = oval(ACCENT_TINT)
+        unlimitedRow.addView(infinity, LinearLayout.LayoutParams(dp(58), dp(58)))
+        val unlimitedCol = LinearLayout(this)
+        unlimitedCol.orientation = LinearLayout.VERTICAL
+        unlimitedCol.addView(textView(t("traffic_label"), 11f, MUTED, weight = 2))
+        unlimitedCol.addView(textView(t("traffic_unlimited"), 19f, TEXT, weight = 3))
+        unlimitedRow.addView(unlimitedCol, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(14) })
+        unlimitedCard.addView(unlimitedRow)
+        root.addView(unlimitedCard, cardParams(14))
+
+        // Everything below the connect + quick-connect cards lives in Settings.
+        settingsExtra = LinearLayout(this)
+        settingsExtra.orientation = LinearLayout.VERTICAL
+        settingsExtra.layoutDirection = Loc.direction()
+
         // -----------------------------------------------------------------
         // Quick guide card
         val guideCard = card()
@@ -569,8 +665,7 @@ class MainActivity : Activity() {
                 dp(42),
             ).apply { topMargin = dp(14) },
         )
-        root.addView(guideCard, cardParams(14))
-        entranceViews.add(guideCard)
+        settingsExtra.addView(guideCard, cardParams(14))
 
         // -----------------------------------------------------------------
         // VPN features card
@@ -587,7 +682,7 @@ class MainActivity : Activity() {
             ).apply { topMargin = dp(6) },
         )
         val configureFeatures = makeButton(t("features_configure"), false)
-        configureFeatures.setOnClickListener { showSettingsDialog() }
+        configureFeatures.setOnClickListener { selectTab(1) }
         featuresCard.addView(
             configureFeatures,
             LinearLayout.LayoutParams(
@@ -595,8 +690,7 @@ class MainActivity : Activity() {
                 dp(42),
             ).apply { topMargin = dp(12) },
         )
-        root.addView(featuresCard, cardParams(14))
-        entranceViews.add(featuresCard)
+        settingsExtra.addView(featuresCard, cardParams(14))
 
         // -----------------------------------------------------------------
         // This device card
@@ -645,8 +739,7 @@ class MainActivity : Activity() {
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply { topMargin = dp(10) },
         )
-        root.addView(accountCard, cardParams(14))
-        entranceViews.add(accountCard)
+        settingsExtra.addView(accountCard, cardParams(14))
 
         val footer = LinearLayout(this)
         footer.orientation = LinearLayout.VERTICAL
@@ -667,8 +760,7 @@ class MainActivity : Activity() {
         footerNote.gravity = Gravity.CENTER
         footerNote.setLineSpacing(0f, 1.2f)
         footer.addView(footerNote)
-        root.addView(footer)
-        entranceViews.add(footer)
+        settingsExtra.addView(footer)
 
         VpnState.addListener(vpnListener)
         render()
@@ -1367,6 +1459,11 @@ class MainActivity : Activity() {
             else -> "$bypassSummary · $perAppSummary"
         }
         val upstreamInvalid = VpnFeatures.parseUpstream(store.upstreamProxy).let { it.configured && !it.valid }
+        val featuresSignature = listOf(upstreamSummary, store.dnsProvider, store.blockQuic, store.blockIpv6, splitSummary, store.autoConnect).joinToString("|")
+        if (featuresSignature == lastFeaturesSignature && featuresList.childCount > 0) {
+            // unchanged; skip rebuilding rows
+        } else {
+        lastFeaturesSignature = featuresSignature
         featuresList.removeAllViews()
         val featureRows = listOf(
             Triple(t("features_upstream"), upstreamSummary, upstreamInvalid),
@@ -1412,6 +1509,8 @@ class MainActivity : Activity() {
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                 ).apply { topMargin = if (rowIndex == 0) dp(4) else dp(8) },
             )
+        }
+
         }
 
         // This device
@@ -2015,6 +2114,7 @@ class MainActivity : Activity() {
     }
 
     private fun loadLaunchableApps(): List<AppEntry> {
+        cachedApps?.let { return it }
         val pm = packageManager
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val resolved = try {
@@ -2032,16 +2132,14 @@ class MainActivity : Activity() {
             } catch (t: Throwable) {
                 pkg
             }
-            val appIcon = try {
-                info.loadIcon(pm)
-            } catch (t: Throwable) {
-                null
-            }
-            entries[pkg] = AppEntry(pkg, label, appIcon)
+            // Icons load lazily per visible row; loading all upfront is slow.
+            entries[pkg] = AppEntry(pkg, label, null)
         }
-        return entries.values.sortedWith(
+        val result = entries.values.sortedWith(
             compareBy<AppEntry> { it.label.lowercase(Locale.ROOT) }.thenBy { it.packageName },
         )
+        cachedApps = result
+        return result
     }
 
     private fun showPerAppPickerDialog(
@@ -2112,9 +2210,21 @@ class MainActivity : Activity() {
                     if (checked) ACCENT_HOT else null,
                 )
                 val iconView = ImageView(this@MainActivity)
-                if (entry.icon != null) {
-                    iconView.setImageDrawable(entry.icon)
+                iconView.tag = entry.packageName
+                val cachedIcon = appIconCache.get(entry.packageName)
+                if (cachedIcon != null) {
+                    iconView.setImageDrawable(cachedIcon)
                 } else {
+                    if (appIconLoading.add(entry.packageName)) {
+                        Thread {
+                            val loaded = try { packageManager.getApplicationIcon(entry.packageName) } catch (_: Throwable) { null }
+                            if (loaded != null) appIconCache.put(entry.packageName, loaded)
+                            appIconLoading.remove(entry.packageName)
+                            main.post {
+                                if (iconView.tag == entry.packageName && loaded != null) iconView.setImageDrawable(loaded)
+                            }
+                        }.start()
+                    }
                     iconView.setImageResource(R.drawable.ic_brand)
                 }
                 row.addView(iconView, LinearLayout.LayoutParams(dp(34), dp(34)))
@@ -2194,18 +2304,42 @@ class MainActivity : Activity() {
         styleDialog(dialog)
     }
 
-    private fun showSettingsDialog() {
+    private fun buildSettingsContent(onDone: () -> Unit): View {
         val scroll = ScrollView(this)
         scroll.layoutDirection = Loc.direction()
-        scroll.layoutParams = ViewGroup.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            (resources.displayMetrics.heightPixels * 0.64f).toInt(),
-        )
+        scroll.layoutParams = ViewGroup.LayoutParams(-1, -1)
+        scroll.setBackgroundColor(BG)
         val content = LinearLayout(this)
         content.orientation = LinearLayout.VERTICAL
         content.layoutDirection = Loc.direction()
-        content.setPadding(dp(20), dp(4), dp(20), dp(8))
+        content.setPadding(dp(20), dp(20), dp(20), dp(92))
         scroll.addView(content)
+        val pageTitle = textView(t("settings_title"), 24f, TEXT, weight = 3)
+        content.addView(pageTitle)
+        val pageSubtitle = textView(t("features_subtitle"), 12.5f, MUTED)
+        pageSubtitle.setPadding(0, dp(4), 0, dp(4))
+        content.addView(pageSubtitle)
+        val settingsSearch = makeInput(t("settings_search"))
+        settingsSearch.isSingleLine = true
+        content.addView(settingsSearch, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(10) })
+        fun collectText(view: View, out: StringBuilder) {
+            if (view is TextView) out.append(view.text).append(' ').append(view.hint ?: "").append(' ')
+            if (view is ViewGroup) for (i in 0 until view.childCount) collectText(view.getChildAt(i), out)
+        }
+        settingsSearch.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                val query = s?.toString()?.trim()?.lowercase(Locale.ROOT).orEmpty()
+                for (i in 0 until content.childCount) {
+                    val child = content.getChildAt(i)
+                    if (child === pageTitle || child === pageSubtitle || child === settingsSearch) continue
+                    if (query.isEmpty()) { child.visibility = View.VISIBLE; continue }
+                    val text = StringBuilder(); collectText(child, text)
+                    child.visibility = if (text.toString().lowercase(Locale.ROOT).contains(query)) View.VISIBLE else View.GONE
+                }
+            }
+        })
 
         fun addLabel(text: String) {
             val label = textView(text, 11.5f, ACCENT_SOFT, weight = 2)
@@ -2229,7 +2363,8 @@ class MainActivity : Activity() {
             return status
         }
 
-        // Language
+        // General
+        addLabel(t("settings_group_general"))
         addLabel(t("settings_language"))
         addHint(t("settings_language_desc"))
         val languages = AppLanguage.values()
@@ -2251,7 +2386,8 @@ class MainActivity : Activity() {
         }
         content.addView(langGroup)
 
-        // Upstream VPN chaining
+        // Network
+        addLabel(t("settings_group_network"))
         addLabel(t("settings_upstream_label"))
         val upstreamField = makeInput(t("settings_upstream_hint"))
         upstreamField.layoutDirection = View.LAYOUT_DIRECTION_LTR
@@ -2359,7 +2495,8 @@ class MainActivity : Activity() {
         })
         updateBypassStatus()
 
-        // Per-app split tunneling
+        // App
+        addLabel(t("settings_group_app"))
         addLabel(t("settings_per_app"))
         addHint(t("settings_per_app_desc"))
         val perAppGroup = RadioGroup(this)
@@ -2410,7 +2547,7 @@ class MainActivity : Activity() {
         chooseApps.setOnClickListener {
             val snapshot = draftPerAppPackages
             try {
-                work.execute {
+                Thread {
                     val apps = loadLaunchableApps()
                     main.post {
                         if (isFinishing || isDestroyed) return@post
@@ -2419,7 +2556,7 @@ class MainActivity : Activity() {
                             updatePerAppStatus()
                         }
                     }
-                }
+                }.start()
             } catch (t: Throwable) {
                 Toast.makeText(this, t.message ?: t("err_generic"), Toast.LENGTH_SHORT).show()
             }
@@ -2443,63 +2580,80 @@ class MainActivity : Activity() {
             ).apply { topMargin = dp(10) },
         )
 
-        var dialogRef: AlertDialog? = null
         openGuide.setOnClickListener {
-            dialogRef?.dismiss()
+            selectTab(0)
             showGuideDialog(false)
         }
-
-        val dialog = AlertDialog.Builder(this)
-            .setTitle(t("settings_title"))
-            .setView(scroll)
-            .setPositiveButton(t("save"), null)
-            .setNegativeButton(t("cancel"), null)
-            .create()
-        dialogRef = dialog
-        dialog.setOnShowListener {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val rawUpstream = upstreamField.text.toString()
-                val parsed = VpnFeatures.parseUpstream(rawUpstream)
-                if (parsed.configured && !parsed.valid) {
-                    updateUpstreamStatus()
-                    upstreamField.requestFocus()
-                    return@setOnClickListener
-                }
-                val dnsIndex = dnsIds.indexOf(dnsGroup.checkedRadioButtonId)
-                val langIndex = langIds.indexOf(langGroup.checkedRadioButtonId)
-                val selectedLanguage =
-                    languages.getOrNull(langIndex)?.code ?: Loc.language
-                val selectedPerAppMode = when (perAppGroup.checkedRadioButtonId) {
-                    perAppOnly.id -> PER_APP_ONLY
-                    perAppExclude.id -> PER_APP_EXCLUDE
-                    else -> PER_APP_OFF
-                }
-                if (selectedPerAppMode == PER_APP_ONLY && draftPerAppPackages.isEmpty()) {
-                    Toast.makeText(this, t("per_app_need_selection"), Toast.LENGTH_SHORT).show()
-                    return@setOnClickListener
-                }
-                val languageChanged = selectedLanguage != Loc.language
-                store.upstreamProxy = rawUpstream
-                store.blockQuic = quicSwitch.isChecked
-                store.blockIpv6 = ipv6Switch.isChecked
-                store.autoConnect = autoSwitch.isChecked
-                store.dnsProvider = VpnFeatures.dnsProviders[if (dnsIndex >= 0) dnsIndex else 0].key
-                store.bypassList = bypassField.text.toString()
-                store.perAppMode = selectedPerAppMode
-                store.perAppPackages = draftPerAppPackages
-                if (languageChanged) {
-                    store.language = selectedLanguage
-                    Loc.setLanguage(selectedLanguage)
-                    dialog.dismiss()
-                    recreate()
-                    return@setOnClickListener
-                }
-                dialog.dismiss()
-                reloadVpnIfRunning()
+        val actions = LinearLayout(this)
+        actions.orientation = LinearLayout.HORIZONTAL
+        actions.layoutDirection = Loc.direction()
+        val cancelButton = makeButton(t("cancel"), false)
+        cancelButton.setOnClickListener { onDone() }
+        val saveButton = makeButton(t("save"), true)
+        actions.addView(cancelButton, weightedParams())
+        actions.addView(saveButton, weightedParams(8))
+        content.addView(actions, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(18) })
+        saveButton.setOnClickListener {
+            val rawUpstream = upstreamField.text.toString()
+            val parsed = VpnFeatures.parseUpstream(rawUpstream)
+            if (parsed.configured && !parsed.valid) {
+                updateUpstreamStatus()
+                upstreamField.requestFocus()
+                return@setOnClickListener
             }
+            val dnsIndex = dnsIds.indexOf(dnsGroup.checkedRadioButtonId)
+            val langIndex = langIds.indexOf(langGroup.checkedRadioButtonId)
+            val selectedLanguage = languages.getOrNull(langIndex)?.code ?: Loc.language
+            val selectedPerAppMode = when (perAppGroup.checkedRadioButtonId) {
+                perAppOnly.id -> PER_APP_ONLY
+                perAppExclude.id -> PER_APP_EXCLUDE
+                else -> PER_APP_OFF
+            }
+            if (selectedPerAppMode == PER_APP_ONLY && draftPerAppPackages.isEmpty()) {
+                Toast.makeText(this, t("per_app_need_selection"), Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            val languageChanged = selectedLanguage != Loc.language
+            store.upstreamProxy = rawUpstream
+            store.blockQuic = quicSwitch.isChecked
+            store.blockIpv6 = ipv6Switch.isChecked
+            store.autoConnect = autoSwitch.isChecked
+            store.dnsProvider = VpnFeatures.dnsProviders[if (dnsIndex >= 0) dnsIndex else 0].key
+            store.bypassList = bypassField.text.toString()
+            store.perAppMode = selectedPerAppMode
+            store.perAppPackages = draftPerAppPackages
+            if (languageChanged) {
+                store.language = selectedLanguage
+                Loc.setLanguage(selectedLanguage)
+                recreate()
+                return@setOnClickListener
+            }
+            onDone()
+            reloadVpnIfRunning()
+            Toast.makeText(this, t("save"), Toast.LENGTH_SHORT).show()
         }
-        dialog.show()
-        styleDialog(dialog)
+        return scroll
+    }
+
+    private fun selectTab(index: Int) {
+        if (!::homeScroll.isInitialized) return
+        val settings = index == 1
+        homeScroll.visibility = if (settings) View.GONE else View.VISIBLE
+        settingsContainer.visibility = if (settings) View.VISIBLE else View.GONE
+        homeTab.background = if (settings) null else rounded(ACCENT_TINT, 16, BORDER)
+        settingsTab.background = if (settings) rounded(ACCENT_TINT, 16, BORDER) else null
+        homeTab.setTextColor(if (settings) MUTED else TEXT)
+        settingsTab.setTextColor(if (settings) TEXT else MUTED)
+        if (settings && !settingsBuilt) {
+            settingsBuilt = true
+            val content = buildSettingsContent { selectTab(0) }
+            settingsContainer.addView(content, FrameLayout.LayoutParams(-1, -1))
+            // Append guide/features/device cards under the settings form.
+            val scroll = content as ScrollView
+            val inner = scroll.getChildAt(0) as LinearLayout
+            if (settingsExtra.parent != null) (settingsExtra.parent as ViewGroup).removeView(settingsExtra)
+            inner.addView(settingsExtra, LinearLayout.LayoutParams(-1, -2))
+        }
     }
 
     private fun showGuideDialog(welcome: Boolean) {

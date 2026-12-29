@@ -256,6 +256,10 @@ click. The layout adapts to small windows (the overview is checked to fit at 673
   403/429 the app opens `https://zoneblade.com/human-check` in an embedded WebView/QtWebEngine
   view with Cloudflare Turnstile (same site key/action as the extension) and registers with that
   token.
+- **If the human check cannot load on your network** (for example on some Iranian
+  connections), first connect another VPN such as Arman VPN, complete **Set up this
+  device** so the temporary device account is created, then disconnect the other VPN.
+  After that first setup, Tomato VPN connects on its own without any external VPN.
 - **This app's own device only** — no browser, Chrome profile or linked account is needed. The
   app never reads Chrome, Edge, Brave or Chromium profiles, extension storage or LevelDB files,
   and it does not import browser sessions. The tokens in `~/.local/share/zoneblade/session.json`
@@ -273,9 +277,11 @@ still remain under Tomato VPN's control.
 
 ## Android
 
-Download `TomatoVPN-<version>-android.apk` from the release page and install it from your
-browser or with `adb install -r TomatoVPN-<version>-android.apk`. Release builds are signed
-with the repository's Android signing key and include both arm64-v8a and x86_64 engines.
+Download `TomatoVPN-<version>-android-arm64.apk` (most phones) or
+`TomatoVPN-<version>-android-x86_64.apk` from the release page and install it from your
+browser or with `adb install -r`. Release builds are signed with the repository's
+Android signing key; each APK contains only its own engine, so the arm64 download is
+about half the size of the old universal APK.
 
 ### Build
 
@@ -296,7 +302,7 @@ android/build-release.sh
 adb install -r dist/TomatoVPN-<version>-android.apk
 ```
 
-Output: a signed, non-debuggable release APK (~160 MB, arm64-v8a + x86_64). Debug builds are
+Output: signed, non-debuggable per-ABI release APKs (arm64-v8a and x86_64). Debug builds are
 for local development only and are not part of any release.
 
 The `Release` workflow builds and signs the Android APK on every push using the
@@ -315,6 +321,10 @@ source in `android/app/src/main/java/`. No NDK is required to build the APK. `ar
 - **Set up this device** registers via the same puzzle flow as the desktop app, falling back to
   Turnstile on `https://zoneblade.com/human-check` in an in-app `WebView` when the puzzle
   endpoint is rate-limited (403/429). No Chrome profile or linked account is needed.
+  If the human check cannot load on your network, first connect another VPN such as
+  Arman VPN, complete setup so the temporary device account is created, then disconnect
+  it; afterwards Tomato VPN connects on its own. All settings live in the separate
+  **Settings** tab at the bottom of the app.
 - **Connect** asks for Android VPN consent (`VpnService.prepare`), starts a foreground
   `VpnService` with `FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED`, and runs libbox with a TUN inbound
   (`172.31.255.1/30`, auto/strict route, mixed stack, MTU 1500), DoH routed through the proxy
