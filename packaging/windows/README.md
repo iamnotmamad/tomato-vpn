@@ -1,4 +1,4 @@
-# Windows build
+# Tomato VPN Windows build
 
 ZoneBlade builds as a 64-bit Windows GUI app (`zoneblade.exe`) with Qt 6.8 or
 newer. The app itself is `src/main.cpp` plus `zoneblade_core`. `bin/build-windows`

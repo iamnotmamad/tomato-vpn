@@ -1,6 +1,6 @@
-# ZoneBlade
+# Tomato VPN
 
-An unofficial ZoneBlade client for desktop (Linux, macOS, Windows) and Android.
+Tomato VPN is an unofficial ZoneBlade client for desktop (Linux, macOS, Windows) and Android.
 
 ZoneBlade is an HTTPS forward proxy, not a WireGuard/OpenVPN/WireShark-style VPN: the app
 authenticates to `https://api.zoneblade.com`, gets a device session, and sends traffic through
@@ -16,7 +16,7 @@ displays or enforces a usage limit.
 
 ## Downloads
 
-Prebuilt binaries are published on the [Releases](https://github.com/iamnotmamad/zoneblade/releases)
+Prebuilt binaries are published on the [Releases](https://github.com/iamnotmamad/tomato-vpn/releases)
 page. Every new commit pushed to `master`/`main` automatically builds and publishes a new version:
 
 | Platform | Asset | Notes |
@@ -36,7 +36,7 @@ Quick install (downloads the latest release, verifies its checksum, installs to
 `~/.local/share/tomato`, and creates the `tomato` command and desktop launcher):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/iamnotmamad/zoneblade/master/installer.sh | bash
+curl -fsSL https://raw.githubusercontent.com/iamnotmamad/tomato-vpn/master/installer.sh | bash
 ```
 
 The terminal CLI is installed as `tomato` (in `~/.local/bin`; open a new terminal if it was

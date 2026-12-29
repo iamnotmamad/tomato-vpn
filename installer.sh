@@ -2,7 +2,7 @@
 # Tomato VPN installer, updater and uninstaller entry point for Linux x64.
 #
 # One-line install:
-#   curl -fsSL https://raw.githubusercontent.com/iamnotmamad/zoneblade/master/installer.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/iamnotmamad/tomato-vpn/master/installer.sh | bash
 #
 # Options:
 #   --yes, -y            Do not ask anything (default for piped installs).
@@ -16,7 +16,7 @@
 #   --uninstall          Uninstall Tomato VPN (same as: tomato uninstall).
 set -euo pipefail
 
-REPO="${TOMATO_REPO:-iamnotmamad/zoneblade}"
+REPO="${TOMATO_REPO:-iamnotmamad/tomato-vpn}"
 INSTALL_DIR="${TOMATO_HOME:-$HOME/.local/share/tomato}"
 BIN_DIR="${TOMATO_BIN_DIR:-$HOME/.local/bin}"
 DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/zoneblade"
@@ -42,7 +42,7 @@ usage() {
 Tomato VPN installer for Linux x64
 
 Usage:
-  curl -fsSL https://raw.githubusercontent.com/iamnotmamad/zoneblade/master/installer.sh | bash
+  curl -fsSL https://raw.githubusercontent.com/iamnotmamad/tomato-vpn/master/installer.sh | bash
 
 Options:
   --yes, -y            Do not prompt.

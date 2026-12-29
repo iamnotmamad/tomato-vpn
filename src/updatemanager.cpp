@@ -39,7 +39,7 @@ QList<int> versionParts(const QString &raw) {
 }
 
 QString repoSlug() {
-    return qEnvironmentVariable("TOMATO_GITHUB_REPO", QStringLiteral("iamnotmamad/zoneblade"));
+    return qEnvironmentVariable("TOMATO_GITHUB_REPO", QStringLiteral("iamnotmamad/tomato-vpn"));
 }
 
 } // namespace
