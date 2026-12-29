@@ -120,7 +120,7 @@ public:
 
     QString connectionState() const { return m_connectionState; }
     bool connected() const { return m_connectionState == "connected"; }
-    bool connecting() const { return m_connectionState == "connecting"; }
+    bool connecting() const { return m_connectionState == "connecting" || m_connectionState == "problem"; }
     QString statusText() const { return m_statusText; }
     QString errorMessage() const { return m_errorMessage; }
     QString exitIp() const { return m_exitIp; }

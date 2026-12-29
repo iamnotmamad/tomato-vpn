@@ -141,6 +141,8 @@ class MainActivity : Activity() {
     private var cachedApps: List<AppEntry>? = null
     private val appIconCache = LruCache<String, Drawable>(128)
     private val appIconLoading = HashSet<String>()
+    private var connectAttemptAt = 0L
+    private var connectionTimedOut = false
     private var autoConnectTried = false
     private val flagCache = LruCache<String, Bitmap>(32)
     private val countryRows = LinkedHashMap<String, LinearLayout>()
@@ -1280,8 +1282,23 @@ class MainActivity : Activity() {
     }
 
     private fun render() {
-        val vpnRunning = VpnState.running
-        val vpnConnecting = VpnState.connecting
+        val verified = VpnState.running && VpnState.exitIp.isNotEmpty()
+        val vpnRunning = verified
+        val vpnConnecting = VpnState.connecting || (VpnState.running && !verified)
+        if (vpnConnecting && connectAttemptAt == 0L) {
+            connectAttemptAt = System.currentTimeMillis()
+            main.postDelayed({
+                if ((VpnState.connecting || VpnState.running) && VpnState.exitIp.isEmpty()) {
+                    connectionTimedOut = true
+                    localError = t("connection_problem")
+                    render()
+                }
+            }, 10_000L)
+        }
+        if (verified || (!VpnState.running && !VpnState.connecting)) {
+            connectAttemptAt = 0L
+            if (verified) connectionTimedOut = false
+        }
         val shownCountry = if (vpnRunning || vpnConnecting) VpnState.country else country
         val premium = session?.isPremium() == true
         val signedIn = session != null
@@ -1306,6 +1323,7 @@ class MainActivity : Activity() {
 
         // Hero
         val statusLabel = when {
+            connectionTimedOut && vpnConnecting -> t("connection_problem")
             vpnRunning -> t("status_connected")
             vpnConnecting -> t("status_connecting")
             busyText.isNotEmpty() -> busyText
@@ -1646,6 +1664,8 @@ class MainActivity : Activity() {
     }
 
     private fun startVpn() {
+        connectAttemptAt = 0L
+        connectionTimedOut = false
         try {
             VpnState.country = country
             VpnState.error = ""
@@ -1664,6 +1684,7 @@ class MainActivity : Activity() {
     }
 
     private fun onCountryClicked(code: String) {
+        if (!store.autoCountry) { /* manual */ }
         val upper = code.uppercase(Locale.ROOT)
         if (Countries.find(upper) == null) return
         if (session?.isPremium() != true && !Countries.isFree(upper)) {
@@ -1981,6 +2002,8 @@ class MainActivity : Activity() {
 
     private fun showLocationPicker() {
         val premium = session?.isPremium() == true
+        val visibleCountries = if (premium || store.showPremiumCountries) Countries.all
+            else Countries.all.filter { Countries.isFree(it.code) }
         val activeCountry = if (VpnState.running || VpnState.connecting) VpnState.country else country
 
         val container = LinearLayout(this)
@@ -1998,6 +2021,45 @@ class MainActivity : Activity() {
             ),
         )
 
+        val autoRow = LinearLayout(this)
+        autoRow.orientation = LinearLayout.HORIZONTAL
+        autoRow.layoutDirection = Loc.direction()
+        val autoStatus = textView("", 11f, MUTED)
+        fun pingAllAndPick() {
+            autoStatus.text = t("auto_pinging")
+            Thread {
+                val suffix = if (premium) ".gw.zoneblade.com" else ".free.zoneblade.com"
+                val results = java.util.Collections.synchronizedList(ArrayList<Pair<String, Long>>())
+                val threads = visibleCountries.map { item ->
+                    Thread {
+                        val started = System.currentTimeMillis()
+                        try {
+                            java.net.Socket().use { socket ->
+                                socket.connect(java.net.InetSocketAddress(item.code.lowercase(Locale.ROOT) + suffix, 443), 1500)
+                            }
+                            results.add(item.code to (System.currentTimeMillis() - started))
+                        } catch (_: Throwable) { }
+                    }
+                }
+                threads.forEach { it.start() }; threads.forEach { it.join(2500) }
+                val best = results.minByOrNull { it.second }?.first
+                main.post {
+                    if (isFinishing || isDestroyed) return@post
+                    if (best == null) { autoStatus.text = t("connection_problem"); return@post }
+                    store.autoCountry = true
+                    onCountryClicked(best)
+                }
+            }.start()
+        }
+        val recommended = makeButton(t("auto_recommended"), true)
+        recommended.setOnClickListener { pingAllAndPick() }
+        val fastest = makeButton(t("auto_fastest"), false)
+        fastest.setOnClickListener { pingAllAndPick() }
+        autoRow.addView(recommended, weightedParams())
+        autoRow.addView(fastest, weightedParams(8))
+        container.addView(autoRow, LinearLayout.LayoutParams(-1, dp(44)).apply { topMargin = dp(10) })
+        container.addView(autoStatus)
+
         val list = ListView(this)
         list.divider = null
         list.dividerHeight = 0
@@ -2011,7 +2073,7 @@ class MainActivity : Activity() {
             ).apply { topMargin = dp(8) },
         )
 
-        var filtered: List<Country> = Countries.all
+        var filtered: List<Country> = visibleCountries
         val adapter = object : BaseAdapter() {
             override fun getCount(): Int = filtered.size
             override fun getItem(position: Int): Any = filtered[position]
@@ -2064,9 +2126,9 @@ class MainActivity : Activity() {
         fun applyFilter(query: String) {
             val q = query.trim().lowercase(Locale.ROOT)
             filtered = if (q.isEmpty()) {
-                Countries.all
+                visibleCountries
             } else {
-                Countries.all.filter {
+                visibleCountries.filter {
                     Countries.englishName(it.code).lowercase(Locale.ROOT).contains(q) ||
                         Countries.name(it.code).lowercase(Locale.ROOT).contains(q) ||
                         it.code.lowercase(Locale.ROOT).startsWith(q)
@@ -2448,6 +2510,12 @@ class MainActivity : Activity() {
         autoSwitch.isChecked = store.autoConnect
         content.addView(autoSwitch)
 
+        val premiumSwitch = Switch(this)
+        premiumSwitch.text = t("switch_show_premium")
+        styleSwitch(premiumSwitch)
+        premiumSwitch.isChecked = store.showPremiumCountries
+        content.addView(premiumSwitch)
+
         // DNS provider
         addLabel(t("settings_dns"))
         val dnsGroup = RadioGroup(this)
@@ -2608,6 +2676,7 @@ class MainActivity : Activity() {
             store.blockQuic = quicSwitch.isChecked
             store.blockIpv6 = ipv6Switch.isChecked
             store.autoConnect = autoSwitch.isChecked
+            store.showPremiumCountries = premiumSwitch.isChecked
             store.dnsProvider = VpnFeatures.dnsProviders[if (dnsIndex >= 0) dnsIndex else 0].key
             store.bypassList = bypassField.text.toString()
             store.perAppMode = selectedPerAppMode
