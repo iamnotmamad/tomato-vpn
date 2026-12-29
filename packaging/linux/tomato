@@ -1,0 +1,203 @@
+#!/usr/bin/env bash
+# Tomato VPN launcher and terminal CLI. Installed by installer.sh to
+# ~/.local/bin/tomato with @TOMATO_HOME@ replaced by the install directory.
+set -euo pipefail
+
+SELF="$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")"
+TOMATO_HOME="${TOMATO_HOME:-@TOMATO_HOME@}"
+APP_ROOT="$TOMATO_HOME/app"
+APP_RUN="$APP_ROOT/AppRun"
+REPO="${TOMATO_REPO:-iamnotmamad/zoneblade}"
+DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/zoneblade"
+DESKTOP_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+ICON_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/scalable/apps"
+AUTOSTART_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/autostart"
+export TOMATO_LAUNCHER="$SELF"
+export TOMATO_LAUNCH_GUI="$SELF"
+
+usage() {
+  cat <<'EOF'
+Tomato VPN CLI
+
+Usage:
+  tomato                     Open Tomato VPN
+  tomato connect             Connect using the selected country
+  tomato disconnect          Disconnect the VPN
+  tomato toggle              Toggle the connection
+  tomato status              Show connection, account and settings status
+  tomato countries [--free]  List exit countries
+  tomato country [CODE]      Show or change the selected exit country
+  tomato show                Bring the Tomato VPN window to the front
+  tomato quit                Quit Tomato VPN
+  tomato update [--check]    Check for and install the latest release
+  tomato uninstall [--purge] Uninstall Tomato VPN (--purge removes settings)
+  tomato version             Show the version
+  tomato help                Show this help
+EOF
+}
+
+ensure_app() {
+  if [ ! -x "$APP_RUN" ]; then
+    echo "error: Tomato VPN is not installed in $APP_ROOT. Run installer.sh again." >&2
+    exit 1
+  fi
+}
+
+latest_tag() {
+  local url
+  url="$(curl -fsSIL -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest" 2>/dev/null || true)"
+  case "$url" in
+    */tag/v*) printf '%s\n' "${url##*/}" ;;
+    */tag/*) printf '%s\n' "${url##*/}" ;;
+    *) return 1 ;;
+  esac
+}
+
+installed_version() {
+  if [ -f "$APP_ROOT/usr/share/tomato/VERSION" ]; then
+    tr -d '[:space:]' < "$APP_ROOT/usr/share/tomato/VERSION"
+  elif [ -x "$APP_RUN" ]; then
+    "$APP_RUN" --cli version 2>/dev/null | awk 'NR==1 {print $NF}'
+  else
+    printf '0\n'
+  fi
+}
+
+check_update() {
+  if ! command -v curl >/dev/null 2>&1; then
+    echo "error: curl is required to check for updates." >&2
+    return 1
+  fi
+  local tag latest current
+  if ! tag="$(latest_tag)"; then
+    echo "error: could not reach GitHub releases for $REPO." >&2
+    return 1
+  fi
+  latest="${tag#v}"
+  current="$(installed_version)"
+  local newer
+  newer="$(printf '%s\n%s\n' "$current" "$latest" | sort -V | tail -n1)"
+  if [ "$latest" = "$current" ] || [ "$newer" = "$current" ]; then
+    echo "Tomato VPN $current is up to date."
+  else
+    echo "Tomato VPN $latest is available (installed $current)."
+  fi
+}
+
+run_update() {
+  local check_only=0
+  local -a pass=()
+  for arg in "$@"; do
+    if [ "$arg" = "--check" ] || [ "$arg" = "check" ]; then
+      check_only=1
+    else
+      pass+=("$arg")
+    fi
+  done
+  if [ "$check_only" = 1 ]; then
+    check_update
+    return $?
+  fi
+  if ! command -v curl >/dev/null 2>&1; then
+    echo "error: curl is required to update Tomato VPN." >&2
+    return 1
+  fi
+  local tmp
+  tmp="$(mktemp -d "${TMPDIR:-/tmp}/tomato-update.XXXXXX")"
+  trap 'rm -rf "$tmp"' EXIT
+  local script=""
+  for branch in master main; do
+    if curl -fsSL "https://raw.githubusercontent.com/$REPO/$branch/installer.sh" -o "$tmp/installer.sh" 2>/dev/null; then
+      script="$tmp/installer.sh"
+      break
+    fi
+  done
+  if [ -z "$script" ] && [ -f "$APP_ROOT/usr/share/tomato/installer.sh" ]; then
+    script="$APP_ROOT/usr/share/tomato/installer.sh"
+  fi
+  if [ -z "$script" ]; then
+    echo "error: could not download installer.sh." >&2
+    return 1
+  fi
+  bash "$script" --yes "${pass[@]}"
+}
+
+run_uninstall() {
+  local purge=0
+  local assume_yes=0
+  for arg in "$@"; do
+    case "$arg" in
+      --purge) purge=1 ;;
+      --yes|-y) assume_yes=1 ;;
+      *) echo "error: unknown option for uninstall: $arg" >&2; exit 2 ;;
+    esac
+  done
+  if [ "$assume_yes" != 1 ] && [ -r /dev/tty ]; then
+    local answer=""
+    printf 'Uninstall Tomato VPN and remove its launcher? [y/N] ' > /dev/tty
+    IFS= read -r answer < /dev/tty || true
+    case "$answer" in
+      y|Y|yes|YES) ;;
+      *) echo "Cancelled."; exit 0 ;;
+    esac
+  fi
+
+  if [ -x "$APP_RUN" ]; then
+    "$APP_RUN" --cli quit >/dev/null 2>&1 || true
+  fi
+  for _ in 1 2 3 4 5 6; do
+    pgrep -f "$APP_ROOT/usr/bin/zoneblade" >/dev/null 2>&1 || break
+    sleep 0.5
+  done
+  pkill -TERM -f "$APP_ROOT/usr/bin/zoneblade" >/dev/null 2>&1 || true
+  sleep 0.3
+  pkill -TERM -f "$APP_ROOT/usr/bin/sing-box" >/dev/null 2>&1 || true
+
+  rm -f "$DESKTOP_DIR/tomato-vpn.desktop" "$DESKTOP_DIR/zoneblade.desktop"
+  rm -f "$ICON_DIR/zoneblade.svg"
+  rm -f "$AUTOSTART_DIR/zoneblade.desktop"
+  rm -f "$SELF" "${TOMATO_BIN_DIR:-$HOME/.local/bin}/tomato" 2>/dev/null || true
+  rm -rf "$APP_ROOT"
+  rmdir "$TOMATO_HOME" 2>/dev/null || true
+  rmdir "$ICON_DIR" 2>/dev/null || true
+
+  for rc in "$HOME/.bashrc" "$HOME/.zshrc" "$HOME/.profile"; do
+    if [ -f "$rc" ] && grep -q '# >>> Tomato VPN >>>' "$rc" 2>/dev/null; then
+      sed -i '/# >>> Tomato VPN >>>/,/# <<< Tomato VPN <<</d' "$rc" 2>/dev/null || true
+    fi
+  done
+
+  if [ "$purge" = 1 ]; then
+    rm -rf "$DATA_DIR"
+    echo "Tomato VPN was uninstalled and its settings were removed."
+  else
+    echo "Tomato VPN was uninstalled. Settings were kept in $DATA_DIR (use --purge to remove them)."
+  fi
+  command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$DESKTOP_DIR" >/dev/null 2>&1 || true
+}
+
+case "${1:-}" in
+  "")
+    ensure_app
+    exec "$APP_RUN"
+    ;;
+  help|--help|-h)
+    usage
+    ;;
+  update)
+    shift
+    run_update "$@"
+    ;;
+  uninstall|remove)
+    shift
+    run_uninstall "$@"
+    ;;
+  --*)
+    ensure_app
+    exec "$APP_RUN" "$@"
+    ;;
+  *)
+    ensure_app
+    exec "$APP_RUN" --cli "$@"
+    ;;
+esac

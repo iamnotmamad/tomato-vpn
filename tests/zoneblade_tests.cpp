@@ -26,12 +26,15 @@
 #include <QUrl>
 #include <QtTest>
 
+#include <memory>
+
 #include "apiclient.h"
 #include "backend.h"
 #include "engine.h"
 #include "systemproxy.h"
 #include "theme.h"
 #include "translator.h"
+#include "updatemanager.h"
 #include "zb.h"
 
 namespace {
@@ -1177,7 +1180,7 @@ private slots:
         backend.registerWithPuzzle();
         QTRY_VERIFY_WITH_TIMEOUT(backend.signedIn(), 5000);
         QCOMPARE(backend.deviceId(), QString("dev-own-001"));
-        QVERIFY(backend.sessionLabel().startsWith("ZoneBlade Desktop"));
+        QVERIFY(backend.sessionLabel().startsWith("Tomato VPN Desktop"));
         const QJsonObject stored =
             QJsonDocument::fromJson(contents(data.path() + "/session.json")).object();
         QVERIFY(!stored.contains("source"));
@@ -1367,7 +1370,7 @@ private slots:
 
             backend.setCountry("FR");
             QCOMPARE(backend.selectedCountry(), QString("GB"));
-            QVERIFY(backend.errorMessage().contains("needs ZoneBlade Premium"));
+            QVERIFY(backend.errorMessage().contains("needs Tomato VPN Premium"));
             QVERIFY(backend.errorMessage().contains("France"));
             backend.setCountry("ZZ");
             QCOMPARE(backend.selectedCountry(), QString("GB"));
@@ -1787,7 +1790,7 @@ private slots:
     void themeFallsBack() {
         QTemporaryDir dir;
         Theme theme(dir.path());
-        QCOMPARE(theme.accent(), QColor("#FFD60A"));
+        QCOMPARE(theme.accent(), QColor("#FF4B4B"));
         QCOMPARE(theme.accentForeground(), QColor("black"));
         QVERIFY(!theme.light());
         QCOMPARE(theme.radius(), 0);
@@ -1898,6 +1901,34 @@ private slots:
         QCOMPARE(translator.translate("Main", "%n clips", nullptr, 25), QString("%n клипов"));
         // An untranslated counted string falls back to English, with English rules.
         QCOMPARE(translator.translate("Main", "%n files", nullptr, 21), QString("%n files"));
+    }
+
+    void translatorUsesInAppLanguagePreference() {
+        QTemporaryDir dir;
+        QVERIFY(write(dir.path() + "/language", "en\n"));
+        QVERIFY(write(dir.path() + "/fa.json", R"({"Save": "ذخیره"})"));
+        const QString preferenceFile = dir.path() + "/data/language.txt";
+        Translator translator(dir.path() + "/language", dir.path());
+        translator.setPreferenceFile(preferenceFile);
+        QCOMPARE(translator.preference(), QString());
+        QCOMPARE(translator.language(), QString("en"));
+
+        translator.setLanguage("fa");
+        QCOMPARE(translator.preference(), QString("fa"));
+        QCOMPARE(translator.language(), QString("fa"));
+        QCOMPARE(translator.translate("Main", "Save"), QString("ذخیره"));
+        QVERIFY(QFile::exists(preferenceFile));
+        QCOMPARE(QString::fromUtf8(contents(preferenceFile)).trimmed(), QString("fa"));
+
+        Translator restored(dir.path() + "/language", dir.path());
+        restored.setPreferenceFile(preferenceFile);
+        QCOMPARE(restored.preference(), QString("fa"));
+        QCOMPARE(restored.translate("Main", "Save"), QString("ذخیره"));
+
+        translator.setLanguage("system");
+        QCOMPARE(translator.preference(), QString());
+        QCOMPARE(translator.language(), QString("en"));
+        QVERIFY(translator.translate("Main", "Save").isEmpty());
     }
 
     void englishCatalogListsEveryString() {
@@ -2146,6 +2177,7 @@ private slots:
         engine.rootContext()->setContextProperty("translator", &translator);
         engine.rootContext()->setContextProperty("theme", &theme);
         engine.rootContext()->setContextProperty("backend", &backend);
+        QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);
         engine.load(QUrl("qrc:/Main.qml"));
         QVERIFY(!engine.rootObjects().isEmpty());
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
@@ -2237,6 +2269,7 @@ private slots:
         engine.rootContext()->setContextProperty("translator", &translator);
         engine.rootContext()->setContextProperty("theme", &theme);
         engine.rootContext()->setContextProperty("backend", &backend);
+        QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);
         engine.load(QUrl("qrc:/Main.qml"));
         QVERIFY(!engine.rootObjects().isEmpty());
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
@@ -2543,12 +2576,135 @@ private slots:
         QMetaObject::invokeMethod(locClose, "clicked");
         QTRY_VERIFY(!locations->property("opened").toBool());
 
+        // The in-app language picker switches catalogs and layout direction.
+        auto *settingsButtonAgain = item(window->contentItem(), "settingsButton");
+        QVERIFY(settingsButtonAgain);
+        QMetaObject::invokeMethod(settingsButtonAgain, "clicked");
+        QTRY_VERIFY(settings->property("opened").toBool());
+        auto *languageFa = item(settingsContent, "language_fa");
+        QVERIFY(languageFa);
+        QMetaObject::invokeMethod(languageFa, "clicked");
+        QTRY_COMPARE(translator.language(), QString("fa"));
+        QTRY_COMPARE(QGuiApplication::layoutDirection(), Qt::RightToLeft);
+        QTRY_COMPARE(item(window->contentItem(), "statusText")->property("text").toString(), QString("متصل نیستید"));
+        // Retranslation re-evaluates the language model, so fetch the button again.
+        auto *languageEn = item(settingsContent, "language_en");
+        QVERIFY(languageEn);
+        QMetaObject::invokeMethod(languageEn, "clicked");
+        QTRY_COMPARE(translator.language(), QString("en"));
+        QTRY_COMPARE(QGuiApplication::layoutDirection(), Qt::LeftToRight);
+        QTRY_COMPARE(item(window->contentItem(), "statusText")->property("text").toString(), QString("Not connected"));
+        auto *doneAgain = item(settingsContent, "settingsDoneButton");
+        QVERIFY(doneAgain);
+        QMetaObject::invokeMethod(doneAgain, "clicked");
+        QTRY_VERIFY(!settings->property("opened").toBool());
+
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);
         if (oldApi.isEmpty())
             qunsetenv("ZONEBLADE_API_BASE");
         else
             qputenv("ZONEBLADE_API_BASE", oldApi);
+    }
+    void updateManagerComparesVersionsAndSelectsAssets() {
+        QVERIFY(UpdateManager::isNewerVersion("0.2.1", "0.2.0"));
+        QVERIFY(UpdateManager::isNewerVersion("0.10.0", "0.9.9"));
+        QVERIFY(UpdateManager::isNewerVersion("v1.2.3", "1.2"));
+        QVERIFY(!UpdateManager::isNewerVersion("0.2.0", "0.2.0"));
+        QVERIFY(!UpdateManager::isNewerVersion("0.1.9", "0.2.0"));
+        QVERIFY(!UpdateManager::isNewerVersion("not-a-version", "0.2.0"));
+
+        auto asset = [](const QString &name) {
+            return QJsonObject{{"name", name}, {"browser_download_url", "https://example.test/" + name}};
+        };
+        const QJsonArray assets{
+            asset("ZoneBlade-1.2.3-linux-x64.tar.gz"),
+            asset("ZoneBlade-1.2.3-linux-x64.AppImage"),
+            asset("ZoneBlade-1.2.3-windows-x64.zip"),
+            asset("TomatoVPN-Setup-1.2.3.exe"),
+        };
+        QCOMPARE(UpdateManager::selectAssetName(assets, "linux"),
+                 QString("ZoneBlade-1.2.3-linux-x64.tar.gz"));
+        QCOMPARE(UpdateManager::selectAssetName(assets, "linux-appimage"),
+                 QString("ZoneBlade-1.2.3-linux-x64.AppImage"));
+        QCOMPARE(UpdateManager::selectAssetName(assets, "windows"),
+                 QString("TomatoVPN-Setup-1.2.3.exe"));
+        QCOMPARE(UpdateManager::selectAssetName(QJsonArray{}, "linux"), QString());
+    }
+
+    void updateManagerChecksAndDownloadsLatestRelease() {
+        QTemporaryDir data;
+        QVERIFY(data.isValid());
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        const QByteArray payload("tomato-update-package-bytes");
+        const QString assetUrl = QString("http://127.0.0.1:%1/download/package").arg(server.serverPort());
+        auto asset = [&](const QString &name) {
+            return QJsonObject{{"name", name}, {"browser_download_url", assetUrl}};
+        };
+        const QJsonArray assets{
+            asset("ZoneBlade-99.1.2-linux-x64.tar.gz"),
+            asset("ZoneBlade-99.1.2-linux-x64.AppImage"),
+            asset("TomatoVPN-Setup-99.1.2.exe"),
+        };
+        const QByteArray apiBody = QJsonDocument(QJsonObject{
+            {"tag_name", "v99.1.2"},
+            {"assets", assets},
+        }).toJson(QJsonDocument::Compact);
+
+        connect(&server, &QTcpServer::newConnection, this, [&] {
+            while (QTcpSocket *socket = server.nextPendingConnection()) {
+                auto buffer = std::make_shared<QByteArray>();
+                connect(socket, &QTcpSocket::readyRead, this, [socket, buffer, apiBody, payload] {
+                    buffer->append(socket->readAll());
+                    if (!buffer->contains("\r\n\r\n"))
+                        return;
+                    const QByteArray firstLine = buffer->split('\n').value(0);
+                    const bool wantsAsset = firstLine.contains("/download/package");
+                    const QByteArray body = wantsAsset ? payload : apiBody;
+                    const QByteArray response = "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n"
+                                                "Content-Length: " + QByteArray::number(body.size())
+                                                + "\r\nConnection: close\r\n\r\n" + body;
+                    socket->write(response);
+                    socket->flush();
+                    socket->disconnectFromHost();
+                });
+                connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+            }
+        });
+
+        const QByteArray oldUrl = qgetenv("TOMATO_UPDATE_API_URL");
+        qputenv("TOMATO_UPDATE_API_URL", QString("http://127.0.0.1:%1/releases/latest").arg(server.serverPort()).toUtf8());
+        {
+            UpdateManager updates;
+            updates.setDownloadDirectory(data.path());
+            updates.checkForUpdates();
+            QTRY_COMPARE_WITH_TIMEOUT(updates.status(), QString("ready"), 5000);
+            QCOMPARE(updates.latestVersion(), QString("99.1.2"));
+            QVERIFY(updates.available());
+            QVERIFY(updates.ready());
+            QCOMPARE(updates.progress(), 100);
+            QVERIFY(updates.error().isEmpty());
+            const QStringList files = QDir(data.path()).entryList(QDir::Files);
+            QCOMPARE(files.size(), 1);
+            QFile downloaded(data.filePath(files.first()));
+            QVERIFY(downloaded.open(QIODevice::ReadOnly));
+            QCOMPARE(downloaded.readAll(), payload);
+
+        }
+        // A launch-time check that cannot reach the server stays quiet.
+        qputenv("TOMATO_UPDATE_API_URL", "http://127.0.0.1:9/releases/latest");
+        {
+            UpdateManager offline;
+            offline.setDownloadDirectory(data.path());
+            offline.checkForUpdates(true);
+            QTRY_COMPARE_WITH_TIMEOUT(offline.status(), QString("idle"), 5000);
+            QVERIFY(offline.error().isEmpty());
+        }
+        if (oldUrl.isEmpty())
+            qunsetenv("TOMATO_UPDATE_API_URL");
+        else
+            qputenv("TOMATO_UPDATE_API_URL", oldUrl);
     }
 };
 

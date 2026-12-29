@@ -6,6 +6,7 @@
 
 #include "apiclient.h"
 #include "engine.h"
+#include "updatemanager.h"
 #include "zb.h"
 
 class QNetworkAccessManager;
@@ -89,6 +90,14 @@ class Backend : public QObject {
     Q_PROPERTY(bool humanCheckAvailable READ humanCheckAvailable CONSTANT)
     Q_PROPERTY(bool nativeHumanCheck READ nativeHumanCheck CONSTANT)
     Q_PROPERTY(QString humanCheckError READ humanCheckError NOTIFY humanCheckErrorChanged)
+
+    Q_PROPERTY(QString updateStatus READ updateStatus NOTIFY updateChanged)
+    Q_PROPERTY(QString updateStatusText READ updateStatusText NOTIFY updateChanged)
+    Q_PROPERTY(QString updateCurrentVersion READ updateCurrentVersion CONSTANT)
+    Q_PROPERTY(QString updateLatestVersion READ updateLatestVersion NOTIFY updateChanged)
+    Q_PROPERTY(bool updateAvailable READ updateAvailable NOTIFY updateChanged)
+    Q_PROPERTY(bool updateReady READ updateReady NOTIFY updateChanged)
+    Q_PROPERTY(int updateProgress READ updateProgress NOTIFY updateChanged)
 
 
     Q_PROPERTY(bool suspended READ suspended NOTIFY deviceStatusChanged)
@@ -190,6 +199,13 @@ public:
     }
     QString humanCheckError() const { return m_humanCheckError; }
 
+    QString updateStatus() const { return m_updates.status(); }
+    QString updateStatusText() const { return m_updates.statusText(); }
+    QString updateCurrentVersion() const { return m_updates.currentVersion(); }
+    QString updateLatestVersion() const { return m_updates.latestVersion(); }
+    bool updateAvailable() const { return m_updates.available(); }
+    bool updateReady() const { return m_updates.ready(); }
+    int updateProgress() const { return m_updates.progress(); }
 
     bool suspended() const { return m_status.suspended; }
     QStringList busyCountries() const { return m_status.busyCountries; }
@@ -236,6 +252,10 @@ public:
     Q_INVOKABLE QString flagUrl(const QString &code) const;
     Q_INVOKABLE void setProxyPortIfDisconnected(int port);
     Q_INVOKABLE void cancelHumanCheck();
+    Q_INVOKABLE void checkForUpdates(bool silent = false) { m_updates.checkForUpdates(silent); }
+    Q_INVOKABLE void downloadUpdate() { m_updates.downloadUpdate(); }
+    Q_INVOKABLE bool applyUpdate() { return m_updates.applyUpdate(); }
+    Q_INVOKABLE void setUpdateDownloadDirectory(const QString &directory) { m_updates.setDownloadDirectory(directory); }
 
 signals:
     void sessionChanged();
@@ -250,6 +270,7 @@ signals:
     void humanCheckRequested();
     void humanCheckFailed();
     void humanCheckErrorChanged();
+    void updateChanged();
 
 private:
     void loadSettings();
@@ -299,6 +320,7 @@ private:
 
     ApiClient m_api;
     Engine m_engine;
+    UpdateManager m_updates;
     QNetworkAccessManager *m_exitNam = nullptr;
     QNetworkReply *m_exitReply = nullptr;
     QNetworkAccessManager *m_trafficNam = nullptr;
@@ -330,7 +352,7 @@ private:
     bool m_blockIpv6 = false;
     QString m_dnsProvider = "cloudflare";
     QString m_bypassList;
-    QString m_accent = "blue";
+    QString m_accent = "red";
     bool m_autoStart = false;
     bool m_autoReconnect = false;
     int m_tunMtu = 1500;

@@ -6,6 +6,11 @@
         <file>world-map.png</file>
         <file alias="i18n/en.json">i18n/en.json</file>
         <file alias="i18n/da.json">i18n/da.json</file>
+        <file alias="i18n/fa.json">i18n/fa.json</file>
+        <file alias="fonts/Vazirmatn-Regular.ttf">fonts/Vazirmatn-Regular.ttf</file>
+        <file alias="fonts/Vazirmatn-Medium.ttf">fonts/Vazirmatn-Medium.ttf</file>
+        <file alias="fonts/Vazirmatn-Bold.ttf">fonts/Vazirmatn-Bold.ttf</file>
+        <file alias="fonts/Vazirmatn-ExtraBold.ttf">fonts/Vazirmatn-ExtraBold.ttf</file>
         <file>flags/ad.png</file>
         <file>flags/ae.png</file>
         <file>flags/af.png</file>

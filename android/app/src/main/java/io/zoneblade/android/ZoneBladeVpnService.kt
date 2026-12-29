@@ -752,7 +752,7 @@ class ZoneBladeVpnService : VpnService(), PlatformInterface {
             conn.instanceFollowRedirects = false
             conn.useCaches = false
             conn.setRequestProperty("Accept", "application/json")
-            conn.setRequestProperty("User-Agent", "ZoneBlade-Android/0.1.0")
+            conn.setRequestProperty("User-Agent", "TomatoVPN-Android/0.2.0")
             if (conn.responseCode !in 200..299) return null
             val text = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
             val obj = JSONObject(text)

@@ -43,7 +43,7 @@ QNetworkReply *ApiClient::dispatch(const QByteArray &verb, const QString &path, 
                                    const QString &bearer, const QString &operation, bool viaUpstream) {
     QNetworkRequest request(QUrl(m_baseUrl + path));
     request.setRawHeader("Accept", "application/json");
-    request.setRawHeader("User-Agent", QByteArrayLiteral("ZoneBlade-Desktop/") + ZONEBLADE_VERSION);
+    request.setRawHeader("User-Agent", QByteArrayLiteral("TomatoVPN-Desktop/") + ZONEBLADE_VERSION);
     if (!bearer.isEmpty())
         request.setRawHeader("Authorization", "Bearer " + bearer.toLatin1());
     QByteArray payload;

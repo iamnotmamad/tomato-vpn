@@ -51,6 +51,8 @@ Backend::Backend(const QString &dataDirectory, QObject *parent) : QObject(parent
     m_configPath = m_dataDir + "/sing-box.json";
     m_pidPath = m_dataDir + "/sing-box.pid";
     m_systemProxyMarkerPath = m_dataDir + "/system-proxy.active";
+    m_updates.setDownloadDirectory(m_dataDir + "/updates");
+    connect(&m_updates, &UpdateManager::changed, this, &Backend::updateChanged);
 
     if (qEnvironmentVariableIsSet("ZONEBLADE_API_BASE"))
         m_api.setBaseUrl(qEnvironmentVariable("ZONEBLADE_API_BASE"));
@@ -200,9 +202,9 @@ void Backend::loadSettings() {
     if (!zb::dnsProviders().contains(m_dnsProvider))
         m_dnsProvider = "cloudflare";
     m_bypassList = settings.value("bypassList", QString()).toString();
-    m_accent = settings.value("accent", "blue").toString().trimmed().toLower();
-    if (!QStringList{"blue", "cyan", "violet", "green", "amber"}.contains(m_accent))
-        m_accent = "blue";
+    m_accent = settings.value("accent", "red").toString().trimmed().toLower();
+    if (!QStringList{"red"}.contains(m_accent))
+        m_accent = "red";
     m_autoStart = settings.value("autoStart", false).toBool();
     m_autoReconnect = settings.value("autoReconnect", false).toBool();
     const int mtu = settings.value("tunMtu", 1500).toInt();
@@ -252,10 +254,12 @@ void Backend::applyAutoStart() {
 #if defined(Q_OS_WIN)
     QSettings registry("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
                        QSettings::NativeFormat);
+    // Drop the pre-rebrand entry so an upgrade never starts the app twice.
+    registry.remove("ZoneBlade");
     if (m_autoStart)
-        registry.setValue("ZoneBlade", QLatin1Char('"') + QDir::toNativeSeparators(appPath) + QLatin1Char('"'));
+        registry.setValue("Tomato VPN", QLatin1Char('"') + QDir::toNativeSeparators(appPath) + QLatin1Char('"'));
     else
-        registry.remove("ZoneBlade");
+        registry.remove("Tomato VPN");
     registry.sync();
 #elif defined(Q_OS_MACOS)
     const QString dir = QDir::homePath() + "/Library/LaunchAgents";
@@ -288,13 +292,19 @@ void Backend::applyAutoStart() {
         return;
     }
     QDir().mkpath(dir);
-    QString exec = appPath;
+    // Installed builds launch through ~/.local/bin/tomato (which sets up the
+    // bundled library path) and AppImage builds through $APPIMAGE.
+    QString exec = qEnvironmentVariable("TOMATO_LAUNCHER");
+    if (exec.isEmpty() && !qEnvironmentVariable("APPIMAGE").isEmpty())
+        exec = qEnvironmentVariable("APPIMAGE");
+    if (exec.isEmpty())
+        exec = appPath;
     exec.replace('\\', "\\\\").replace('"', "\\\"");
     const QString desktop = QStringLiteral(
                                 "[Desktop Entry]\n"
                                 "Type=Application\n"
-                                "Name=ZoneBlade\n"
-                                "Comment=ZoneBlade VPN\n"
+                                "Name=Tomato VPN\n"
+                                "Comment=Tomato VPN\n"
                                 "Exec=\"%1\"\n"
                                 "Icon=zoneblade\n"
                                 "Terminal=false\n"
@@ -373,10 +383,10 @@ bool Backend::upstreamProxyValid() const {
 QString Backend::upstreamProxyStatus() const {
     const zb::UpstreamProxy parsed = zb::parseUpstreamProxy(m_upstreamProxy);
     if (!parsed.configured)
-        return tr("No upstream VPN. Traffic goes straight to ZoneBlade.");
+        return tr("No upstream VPN. Traffic goes straight to Tomato VPN.");
     if (!parsed.valid)
         return tr("Invalid upstream URL (%1). Use socks5://host:port or http://host:port.").arg(parsed.error);
-    return tr("ZoneBlade traffic will be chained through %1.").arg(parsed.display);
+    return tr("Tomato VPN traffic will be chained through %1.").arg(parsed.display);
 }
 
 QString Backend::upstreamProxySummary() const {
@@ -411,7 +421,7 @@ QString Backend::bypassStatus() const {
         return tr("%1 valid rules; ignored: %2").arg(valid).arg(parsed.invalid.join(", "));
     }
     if (valid == 0)
-        return tr("No bypass rules. All traffic goes through ZoneBlade.");
+        return tr("No bypass rules. All traffic goes through Tomato VPN.");
     return tr("%1 bypass rules (%2 domains, %3 IP ranges).")
         .arg(valid).arg(parsed.domains.size()).arg(parsed.cidrs.size());
 }
@@ -460,7 +470,7 @@ void Backend::setBypassList(const QString &rules) {
 
 void Backend::setAccent(const QString &accent) {
     const QString normalized = accent.trimmed().toLower();
-    if (!QStringList{"blue", "cyan", "violet", "green", "amber"}.contains(normalized)
+    if (!QStringList{"red"}.contains(normalized)
         || normalized == m_accent)
         return;
     m_accent = normalized;
@@ -590,7 +600,7 @@ void Backend::setCountry(const QString &code) {
     if (!zb::allCountries().contains(cc) || cc == m_country)
         return;
     if (!m_session.isPremium() && !zb::freeCountries().contains(cc)) {
-        setError(tr("%1 needs ZoneBlade Premium. Choose a free country or upgrade your plan.").arg(zb::countryName(cc)));
+        setError(tr("%1 needs Tomato VPN Premium. Choose a free country or upgrade your plan.").arg(zb::countryName(cc)));
         return;
     }
     setError(QString());
@@ -752,7 +762,7 @@ QString Backend::registrationLabel() const {
     QString product = QSysInfo::prettyProductName();
     if (product.isEmpty())
         product = QSysInfo::kernelType();
-    QString label = QStringLiteral("ZoneBlade Desktop (%1)").arg(product);
+    QString label = QStringLiteral("Tomato VPN Desktop (%1)").arg(product);
     if (label.size() > 80)
         label = label.left(80);
     return label;
@@ -828,7 +838,7 @@ void Backend::onApiPuzzle(const QString &challenge, int bits) {
     if (challenge.size() < 16 || bits < 1 || bits > 32) {
         m_registering = false;
         setBusy(false);
-        setError(tr("ZoneBlade sent an invalid challenge."));
+        setError(tr("Tomato VPN sent an invalid challenge."));
         return;
     }
     setBusy(true, tr("Solving the challenge…"));
@@ -854,7 +864,7 @@ void Backend::onApiSession(const QJsonObject &object) {
         m_registering = false;
         if (fresh.deviceId.isEmpty() || !fresh.isValid()) {
             setBusy(false);
-            setError(tr("ZoneBlade returned an incomplete session."));
+            setError(tr("Tomato VPN returned an incomplete session."));
             return;
         }
         fresh.label = registrationLabel();
@@ -942,7 +952,7 @@ void Backend::onApiRefreshSignedOut() {
 
 void Backend::onApiRefreshSuspended() {
     m_refreshing = false;
-    handleSessionLost(tr("ZoneBlade suspended this device. Check the ZoneBlade website for details."));
+    handleSessionLost(tr("Tomato VPN suspended this device. Check the Tomato VPN website for details."));
 }
 
 void Backend::onApiUnauthorized() {
@@ -1654,7 +1664,7 @@ void Backend::requestExitCheck(quint64 seq) {
     m_exitNam->clearConnectionCache();
     QNetworkRequest request(QUrl(QStringLiteral("https://api.country.is/")));
     request.setRawHeader("Accept", "application/json");
-    request.setRawHeader("User-Agent", QByteArrayLiteral("ZoneBlade-Desktop/") + ZONEBLADE_VERSION);
+    request.setRawHeader("User-Agent", QByteArrayLiteral("TomatoVPN-Desktop/") + ZONEBLADE_VERSION);
     request.setRawHeader("Connection", "close");
     m_exitCheckStartedMs = QDateTime::currentMSecsSinceEpoch();
     QNetworkReply *reply = m_exitNam->get(request);

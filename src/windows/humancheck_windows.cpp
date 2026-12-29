@@ -53,7 +53,7 @@ const char *const kHumanCheckScript = R"JS(
                     overlay.id = "__zbOverlay";
                     overlay.style.cssText = "position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:20px;background:#0a1220;z-index:2147483647;";
                     var brand = document.createElement("div");
-                    brand.textContent = "ZoneBlade";
+                    brand.textContent = "Tomato VPN";
                     brand.style.cssText = "font-family:Segoe UI,system-ui,sans-serif;font-size:20px;font-weight:700;color:#f2f7ff;letter-spacing:0.3px;";
                     var box = document.createElement("div");
                     box.id = "__zbTurnstile";
@@ -203,7 +203,7 @@ void startNativeHumanCheck(QObject *context,
                     PostMessageW(hwnd, WM_CLOSE, 0, 0);
             }
 
-            window.set_title("ZoneBlade");
+            window.set_title("Tomato VPN");
             window.set_size(460, 560, WEBVIEW_HINT_NONE);
             window.bind("zbHumanToken", [&token](std::string request) {
                 const QString value = firstArgument(request);

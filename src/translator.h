@@ -17,6 +17,9 @@
 class Translator : public QTranslator {
     Q_OBJECT
     Q_PROPERTY(QString language READ language NOTIFY changed)
+    // Empty follows Omarchy's language file; otherwise an app-wide override
+    // chosen in Settings, persisted to the app data directory when set.
+    Q_PROPERTY(QString preference READ preference NOTIFY changed)
 
 public:
     explicit Translator(const QString &languageFile = {}, const QString &catalogDirectory = ":/i18n",
@@ -24,6 +27,9 @@ public:
     ~Translator() override;
 
     QString language() const;
+    QString preference() const;
+    void setPreferenceFile(const QString &path);
+    Q_INVOKABLE void setLanguage(const QString &code);
     bool isEmpty() const override;
     QString translate(const char *context, const char *sourceText, const char *disambiguation = nullptr,
                       int n = -1) const override;
@@ -40,6 +46,8 @@ private:
 
     QString m_languageFile;
     QString m_catalogDirectory;
+    QString m_preferenceFile;
+    QString m_preferred;
     // A translation, and the language whose catalog it came from, so a
     // counted string falling back to English takes English plural rules.
     struct Entry {

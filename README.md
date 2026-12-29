@@ -17,43 +17,84 @@ displays or enforces a usage limit.
 ## Downloads
 
 Prebuilt binaries are published on the [Releases](https://github.com/iamnotmamad/zoneblade/releases)
-page. The current release is **v0.2.0**:
+page. Every new commit pushed to `master`/`main` automatically builds and publishes a new version:
 
 | Platform | Asset | Notes |
 | --- | --- | --- |
-| Linux x64 (portable folder) | `ZoneBlade-0.2.0-linux-x64.tar.gz` | Bundles the Qt 6 runtime (including WebEngine), `sing-box` 1.14.12 and `libcronet.so`. |
-| Linux x64 (AppImage) | `ZoneBlade-0.2.0-linux-x64.AppImage` | Single-file portable build of the same bundle. |
-| Windows x64 | `ZoneBlade-0.2.0-windows-x64.zip` | Bundles the Qt 6 runtime, `sing-box.exe` 1.14.12 and `libcronet.dll`. |
+| Linux x64 (installer) | `installer.sh` | One-line installer, updater and uninstaller. |
+| Linux x64 (portable folder) | `ZoneBlade-<version>-linux-x64.tar.gz` | Bundles the Qt 6 runtime, `sing-box` 1.14.12 and `libcronet.so`. |
+| Linux x64 (AppImage) | `ZoneBlade-<version>-linux-x64.AppImage` | Single-file portable build of the same bundle. |
+| Windows x64 (installer) | `TomatoVPN-Setup-<version>.exe` | Inno Setup installer with Start Menu/desktop shortcuts and an uninstaller. |
+| Windows x64 (portable zip) | `ZoneBlade-<version>-windows-x64.zip` | Bundles the Qt 6 runtime, `sing-box.exe` 1.14.12 and `libcronet.dll`. |
 
 Each release also includes `SHA256SUMS`. Verify downloads with `sha256sum -c SHA256SUMS` on
 Linux, or compare `Get-FileHash <file> -Algorithm SHA256` on Windows with the matching line.
 
 ### Linux
 
+Quick install (downloads the latest release, verifies its checksum, installs to
+`~/.local/share/tomato`, and creates the `tomato` command and desktop launcher):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/iamnotmamad/zoneblade/master/installer.sh | bash
+```
+
+The terminal CLI is installed as `tomato` (in `~/.local/bin`; open a new terminal if it was
+not already on `PATH`):
+
+```bash
+tomato                     # open the app
+tomato connect             # connect using the selected country
+tomato disconnect          # disconnect
+tomato status              # connection, account and settings status
+tomato countries --free    # list free exit countries
+tomato country JP          # change the exit country
+tomato update              # download and install the latest release
+tomato update --check      # only check whether a newer release exists
+tomato uninstall           # remove Tomato VPN (keeps settings)
+tomato uninstall --purge   # also remove settings
+tomato version
+tomato help
+```
+
+Portable alternatives:
+
 ```bash
 # Portable folder
-tar -xzf ZoneBlade-0.2.0-linux-x64.tar.gz
-./ZoneBlade-0.2.0-linux-x64/AppRun
+tar -xzf ZoneBlade-<version>-linux-x64.tar.gz
+./ZoneBlade-<version>-linux-x64/AppRun
 
 # AppImage
-chmod +x ZoneBlade-0.2.0-linux-x64.AppImage
-./ZoneBlade-0.2.0-linux-x64.AppImage
+chmod +x ZoneBlade-<version>-linux-x64.AppImage
+./ZoneBlade-<version>-linux-x64.AppImage
 ```
 
 The bundle is built on Ubuntu 22.04, so it needs glibc 2.35 or newer. `sing-box` and
 `libcronet.so` are found automatically next to the app. System proxy and Proxy server modes need
 no elevation; Full VPN (TUN) mode asks for authentication through `pkexec` (polkit). If FUSE is
-unavailable, run the AppImage with
-`./ZoneBlade-0.2.0-linux-x64.AppImage --appimage-extract-and-run`.
+unavailable, run the AppImage with `--appimage-extract-and-run`.
 
 ### Windows
 
-1. Extract `ZoneBlade-0.2.0-windows-x64.zip`.
-2. Run `zoneblade.exe` from the extracted folder, keeping all DLLs, `sing-box.exe` and
-   `libcronet.dll` beside it.
-3. The embedded human check uses the system WebView2 runtime, which ships with Windows 11 and
-   current Windows 10; if it is missing, install the Microsoft Edge WebView2 Runtime. Full VPN
-   (TUN) mode triggers a UAC prompt.
+Run `TomatoVPN-Setup-<version>.exe` from the release page and follow the installer; it installs
+Tomato VPN per-user with a Start Menu shortcut, optional desktop shortcut and an uninstaller in
+**Settings → Apps**. The installer and app executable use the Tomato icon.
+
+Alternatively, extract `ZoneBlade-<version>-windows-x64.zip` and run `zoneblade.exe` from the
+extracted folder, keeping all DLLs, `sing-box.exe` and `libcronet.dll` beside it.
+
+The embedded human check uses the system WebView2 runtime, which ships with Windows 11 and
+current Windows 10; if it is missing, install the Microsoft Edge WebView2 Runtime. Full VPN
+(TUN) mode triggers a UAC prompt.
+
+### Automatic updates
+
+Tomato VPN checks GitHub Releases when it starts, compares the latest release version with the
+installed version, and downloads the matching Linux or Windows package automatically. A banner
+and the Updates section in Settings show progress; **Restart and update** applies the package
+(it re-runs the Linux installer or the Windows setup silently and relaunches). **Check for
+updates** is also available in Settings. Start at login and auto-connect can be toggled in
+Settings.
 
 ## Repository layout
 
@@ -63,9 +104,10 @@ bin/build, bin/test      Desktop Linux/macOS build + test helpers
 bin/package-linux        Portable Linux tar.gz + AppImage packager
 bin/build-windows        Windows build (native MSVC/MinGW or Linux MinGW cross)
 bin/package-windows      Windows zip packager with sing-box + libcronet
-packaging/linux/         Linux AppRun and packaging support
-packaging/windows/       Windows icon, resource, cross toolchain, build notes
-.github/workflows/       CI (Linux tests, Windows build) + GitHub Release workflow
+installer.sh             Linux curl installer, updater and uninstaller
+packaging/linux/         Linux AppRun, tomato CLI wrapper and packaging support
+packaging/windows/       Windows icon, resource, Inno Setup installer, build notes
+.github/workflows/       CI (Linux tests, Windows build) + automatic GitHub Release workflow
 android/                 Android app (Kotlin, Gradle, VpnService + libbox)
 ```
 

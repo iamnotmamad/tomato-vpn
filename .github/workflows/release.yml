@@ -2,6 +2,7 @@ name: Release
 
 on:
   push:
+    branches: [main, master]
     tags: ['v*']
   workflow_dispatch:
 
@@ -9,11 +10,53 @@ permissions:
   contents: read
 
 jobs:
+  version:
+    name: Determine version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Compute release version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="$(sed -nE 's/^project\(zoneblade VERSION ([^ ]+).*/\1/p' CMakeLists.txt | head -n1)"
+          test -n "$base"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            version="${GITHUB_REF_NAME#v}"
+            if [ "$version" != "$base" ]; then
+              echo "error: tag $GITHUB_REF_NAME does not match CMakeLists.txt version $base" >&2
+              exit 1
+            fi
+          else
+            # Every pushed commit gets its own increasing patch version, baked
+            # into the builds and used for the release tag and asset names.
+            IFS=. read -r major minor patch <<< "$base"
+            patch="${patch%%[!0-9]*}"
+            patch="${patch:-0}"
+            count="$(git rev-list --count HEAD)"
+            version="$major.$minor.$((patch + count))"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+          echo "Releasing Tomato VPN $version (tag v$version)"
+
   linux:
     name: Linux x64
+    needs: version
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
+
+      - name: Apply release version
+        run: |
+          sed -i -E "s/^project\(zoneblade VERSION [^ ]+/project(zoneblade VERSION ${{ needs.version.outputs.version }}/" CMakeLists.txt
 
       - name: Install Qt 6
         uses: jurplel/install-qt-action@v4
@@ -55,6 +98,9 @@ jobs:
           tar -tzf "$tarball" | grep -q '/usr/bin/zoneblade$'
           tar -tzf "$tarball" | grep -q '/usr/bin/sing-box$'
           tar -tzf "$tarball" | grep -q '/usr/lib/libcronet.so$'
+          tar -tzf "$tarball" | grep -q '/usr/share/tomato/installer.sh$'
+          tar -tzf "$tarball" | grep -q '/usr/share/tomato/tomato$'
+          tar -tzf "$tarball" | grep -q '/usr/share/tomato/VERSION$'
 
           smoke="$RUNNER_TEMP/zoneblade-smoke"
           rm -rf "$smoke"
@@ -62,11 +108,12 @@ jobs:
           tar -C "$smoke" -xzf "$tarball"
           appdir="$(find "$smoke" -mindepth 1 -maxdepth 1 -type d | head -n1)"
           env LD_LIBRARY_PATH="$appdir/usr/lib" "$appdir/usr/bin/sing-box" version
+          "$appdir/AppRun" --cli version
 
           run_app() {
             local status=0
             timeout 10 env APPIMAGE_EXTRACT_AND_RUN=1 QT_QPA_PLATFORM=offscreen \
-              QTWEBENGINE_DISABLE_SANDBOX=1 "$@" \
+              QTWEBENGINE_DISABLE_SANDBOX=1 TOMATO_DISABLE_UPDATE_CHECK=1 "$@" \
               >"$RUNNER_TEMP/zoneblade-smoke.log" 2>&1 || status=$?
             if [ "$status" -ne 0 ] && [ "$status" -ne 124 ]; then
               cat "$RUNNER_TEMP/zoneblade-smoke.log" >&2
@@ -87,12 +134,18 @@ jobs:
 
   windows:
     name: Windows x64
+    needs: version
     runs-on: windows-latest
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/checkout@v4
+
+      - name: Apply release version
+        shell: bash
+        run: |
+          sed -i -E "s/^project\(zoneblade VERSION [^ ]+/project(zoneblade VERSION ${{ needs.version.outputs.version }}/" CMakeLists.txt
 
       - name: Install Qt 6
         uses: jurplel/install-qt-action@v4
@@ -125,14 +178,22 @@ jobs:
           ZONEBLADE_WIN_GENERATOR: Ninja
         run: bin/build-windows
 
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup --no-progress -y
+
       - name: Package
+        env:
+          ZONEBLADE_REQUIRE_INSTALLER: '1'
         run: bin/package-windows
 
-      - name: Verify package
+      - name: Verify packages
         run: |
           set -euo pipefail
           archive="$(ls dist/ZoneBlade-*-windows-x64.zip)"
+          installer="$(ls dist/TomatoVPN-Setup-*.exe)"
           test -s "$archive"
+          test -s "$installer"
           python - "$archive" <<'PY'
           import sys, zipfile
           required = [
@@ -152,32 +213,19 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: windows-package
-          path: dist/ZoneBlade-*-windows-x64.zip
+          path: |
+            dist/ZoneBlade-*-windows-x64.zip
+            dist/TomatoVPN-Setup-*.exe
           if-no-files-found: error
 
   release-assets:
     name: Release assets
-    needs: [linux, windows]
+    needs: [version, linux, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
-
-      - name: Read version
-        id: version
-        run: |
-          version="$(sed -nE 's/^project\(zoneblade VERSION ([^ ]+).*/\1/p' CMakeLists.txt | head -n1)"
-          test -n "$version"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-
-      - name: Check tag matches version
-        if: startsWith(github.ref, 'refs/tags/v')
-        run: |
-          if [ "${GITHUB_REF_NAME#v}" != "${{ steps.version.outputs.version }}" ]; then
-            echo "error: tag $GITHUB_REF_NAME does not match CMakeLists.txt version ${{ steps.version.outputs.version }}" >&2
-            exit 1
-          fi
 
       - name: Download Linux packages
         uses: actions/download-artifact@v4
@@ -185,7 +233,7 @@ jobs:
           name: linux-packages
           path: dist
 
-      - name: Download Windows package
+      - name: Download Windows packages
         uses: actions/download-artifact@v4
         with:
           name: windows-package
@@ -206,15 +254,18 @@ jobs:
           if-no-files-found: error
 
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
           set -euo pipefail
-          tag="$GITHUB_REF_NAME"
-          title="ZoneBlade ${tag#v}"
-          if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" dist/* --clobber
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+          elif [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" \
+              --title "Tomato VPN $VERSION" --generate-notes
           else
-            gh release create "$tag" dist/* --title "$title" --generate-notes
+            gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" --title "Tomato VPN $VERSION" --generate-notes
           fi

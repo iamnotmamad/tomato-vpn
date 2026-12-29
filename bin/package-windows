@@ -103,3 +103,38 @@ with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9
 PY
 echo "Packaged $zip_path"
 sha256sum "$zip_path" 2>/dev/null || true
+
+# Inno Setup installer/uninstaller (Windows). Skipped on non-Windows build hosts
+# unless ZONEBLADE_REQUIRE_INSTALLER=1 is set.
+if [ "${ZONEBLADE_BUILD_INSTALLER:-1}" = 1 ]; then
+  iscc="${ZONEBLADE_ISCC:-}"
+  if [ -z "$iscc" ]; then
+    for candidate in \
+      "$(command -v iscc 2>/dev/null || true)" \
+      "$(command -v ISCC 2>/dev/null || true)" \
+      "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" \
+      "/c/Program Files/Inno Setup 6/ISCC.exe" \
+      "/c/Program Files (x86)/Inno Setup 5/ISCC.exe"; do
+      if [ -n "$candidate" ] && [ -x "$candidate" ]; then
+        iscc="$candidate"
+        break
+      fi
+    done
+  fi
+  if [ -n "$iscc" ] && [ -x "$iscc" ]; then
+    echo "Building Windows installer with Inno Setup..."
+    "$iscc" "/DAppVersion=$version" "$root/packaging/windows/tomato.iss"
+    installer="$dist/TomatoVPN-Setup-$version.exe"
+    if [ ! -s "$installer" ]; then
+      echo "error: Inno Setup did not produce $installer" >&2
+      exit 1
+    fi
+    echo "Packaged $installer"
+    sha256sum "$installer" 2>/dev/null || true
+  elif [ "${ZONEBLADE_REQUIRE_INSTALLER:-0}" = 1 ]; then
+    echo "error: Inno Setup (ISCC) was not found; set ZONEBLADE_ISCC." >&2
+    exit 1
+  else
+    echo "warning: Inno Setup (ISCC) not found; skipped packaging TomatoVPN-Setup-$version.exe." >&2
+  fi
+fi

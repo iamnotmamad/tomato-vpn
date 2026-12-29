@@ -166,7 +166,10 @@ install -Dm644 "$sb_dir/LICENSE" "$appdir/usr/share/licenses/sing-box/LICENSE"
 install -Dm755 "$sb_dir/sing-box" "$appdir/usr/bin/sing-box"
 install -Dm644 "$sb_dir/libcronet.so" "$appdir/usr/lib/libcronet.so"
 ln -sf ../lib/libcronet.so "$appdir/usr/bin/libcronet.so"
-chmod +x "$root/packaging/linux/AppRun"
+chmod +x "$root/packaging/linux/AppRun" "$root/packaging/linux/tomato" "$root/installer.sh"
+install -Dm755 "$root/packaging/linux/tomato" "$appdir/usr/share/tomato/tomato"
+install -Dm755 "$root/installer.sh" "$appdir/usr/share/tomato/installer.sh"
+printf '%s\n' "$version" > "$appdir/usr/share/tomato/VERSION"
 
 run_linuxdeploy() {
   env \

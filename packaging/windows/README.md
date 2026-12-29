@@ -21,12 +21,16 @@ and manual dispatches:
 The artifacts are under the workflow run's **Artifacts** section. Unzip the
 folder and run `zoneblade.exe`.
 
-`.github/workflows/release.yml` runs on `v*` tags and manual dispatches. Its
-Windows job downloads `sing-box` 1.14.12 for Windows, builds and stages the app,
-runs `bin/package-windows` and publishes `ZoneBlade-<version>-windows-x64.zip`
-(bundling Qt, `sing-box.exe`, `libcronet.dll` and the licenses) as a release
-asset on tag pushes. `bin/package-windows` can also be run locally against a
-deployed Windows folder.
+`.github/workflows/release.yml` runs on every commit pushed to `master`/`main`
+(plus `v*` tags and manual dispatches). A version job assigns an increasing
+`semver` version to each commit; the Windows job builds that version, stages the
+app, runs `bin/package-windows` and publishes both
+`ZoneBlade-<version>-windows-x64.zip` (Qt, `sing-box.exe`, `libcronet.dll`, licenses)
+and the Inno Setup installer `TomatoVPN-Setup-<version>.exe` to GitHub Releases.
+`bin/package-windows` can also be run locally against a deployed Windows folder;
+when Inno Setup (`ISCC.exe`) is available it builds the installer too (set
+`ZONEBLADE_ISCC` to point at `ISCC.exe`, or `ZONEBLADE_REQUIRE_INSTALLER=1` to
+fail when it is missing).
 
 ## Native Windows build
 
@@ -122,3 +126,6 @@ before shipping it, or use the CI artifact which is already deployed.
   `packaging/windows/zoneblade.ico` and `zoneblade.rc.in`, configured by
   `CMakeLists.txt`. The `zoneblade` target is marked `WIN32_EXECUTABLE` so no
   console window opens.
+- `packaging/windows/tomato.iss` builds the per-user Windows installer and
+  uninstaller with the Tomato icon, Start Menu shortcut, optional desktop
+  shortcut, and silent-update support (`/VERYSILENT /SUPPRESSMSGBOXES`).

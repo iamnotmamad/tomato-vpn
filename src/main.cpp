@@ -1,5 +1,8 @@
-// zoneblade — unofficial desktop client for the ZoneBlade proxy service.
+// Tomato VPN — unofficial desktop client for the ZoneBlade proxy service.
 
+#include <QFont>
+#include <QFontDatabase>
+#include <QDir>
 #include <QGuiApplication>
 #include <QIcon>
 #include <QKeySequence>
@@ -7,6 +10,7 @@
 #include <QQmlContext>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QStandardPaths>
 #include <QTimer>
 #include <QUrl>
 
@@ -50,10 +54,18 @@ void installQuitSignalHandlers(QCoreApplication *app) {
 #endif
 
 #include "backend.h"
+#include "cli.h"
 #include "theme.h"
 #include "translator.h"
 
+#include <cstring>
+
 int main(int argc, char *argv[]) {
+    if (argc > 1
+        && (std::strcmp(argv[1], "--cli") == 0 || std::strcmp(argv[1], "--version") == 0
+            || std::strcmp(argv[1], "-V") == 0 || std::strcmp(argv[1], "--help") == 0
+            || std::strcmp(argv[1], "-h") == 0))
+        return runCli(argc, argv);
 #if defined(ZONEBLADE_HAVE_WEBENGINE) && QT_VERSION < QT_VERSION_CHECK(6, 12, 0)
     QtWebEngineQuick::initialize();
 #endif
@@ -63,6 +75,18 @@ int main(int argc, char *argv[]) {
 #endif
     app.setApplicationName("zoneblade");
     app.setApplicationVersion(QStringLiteral(ZONEBLADE_VERSION));
+
+    // Vazirmatn is bundled for both Latin and Persian text, matching Android,
+    // with all four weights registered so bold labels select a real face.
+    const QStringList fontFiles{
+        QStringLiteral(":/fonts/Vazirmatn-Regular.ttf"),
+        QStringLiteral(":/fonts/Vazirmatn-Medium.ttf"),
+        QStringLiteral(":/fonts/Vazirmatn-Bold.ttf"),
+        QStringLiteral(":/fonts/Vazirmatn-ExtraBold.ttf"),
+    };
+    for (const QString &file : fontFiles)
+        QFontDatabase::addApplicationFont(file);
+    app.setFont(QFont(QStringLiteral("Vazirmatn")));
 
     // Matches the window to zoneblade.desktop, so the compositor (Wayland app_id)
     // and the launcher pick up the installed icon. The compiled-in copy covers
@@ -75,6 +99,10 @@ int main(int argc, char *argv[]) {
     // Installed before anything is translated, and every qsTr() binding is
     // re-evaluated when the Omarchy language changes.
     Translator translator;
+    QString dataDir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    if (dataDir.isEmpty())
+        dataDir = QDir::homePath() + "/.local/share/zoneblade";
+    translator.setPreferenceFile(dataDir + "/language.txt");
     app.installTranslator(&translator);
 
     Theme theme;
@@ -88,6 +116,35 @@ int main(int argc, char *argv[]) {
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;
+
+    auto showWindow = [&engine] {
+        if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst())) {
+            window->setWindowState(static_cast<Qt::WindowState>(window->windowState() & ~Qt::WindowMinimized));
+            window->show();
+            window->raise();
+            window->requestActivate();
+        }
+    };
+
+    ControlServer control(&backend, &app);
+    if (!control.listen()) {
+        if (!queryControlServer(QStringLiteral("version"), 300).isEmpty()) {
+            queryControlServer(QStringLiteral("show"), 1000);
+            return 0;
+        }
+    } else {
+        QObject::connect(&control, &ControlServer::showRequested, &app, showWindow);
+        QObject::connect(&control, &ControlServer::quitRequested, &app, &QCoreApplication::quit);
+    }
+
+    const QStringList startupArgs = app.arguments();
+    if (startupArgs.contains(QStringLiteral("--connect")))
+        backend.connectVpn();
+
+    if (!qEnvironmentVariableIsSet("TOMATO_DISABLE_UPDATE_CHECK")
+        && !qEnvironmentVariableIsSet("ZONEBLADE_DISABLE_UPDATE_CHECK")) {
+        QTimer::singleShot(1500, &backend, [&backend] { backend.checkForUpdates(true); });
+    }
 
     // `omarchy agent look app` runs the app offscreen with these set, to see
     // the window without a display: size it to OMARCHY_LOOK_SIZE when given,

@@ -11,7 +11,10 @@ ApplicationWindow {
     minimumWidth: 420
     minimumHeight: 620
     visible: true
-    title: "ZoneBlade"
+    title: "Tomato VPN"
+    font.family: "Vazirmatn"
+    LayoutMirroring.enabled: rightToLeft
+    LayoutMirroring.childrenInherit: true
 
     Material.theme: Material.Dark
     Material.accent: win.accentBlue
@@ -52,10 +55,10 @@ ApplicationWindow {
 
     component SoftButton: Button {
         id: soft
-        property color tone: "#edf4ff"
-        property color fillColor: "#0a172c"
-        property color lineColor: "#253f63"
-        property color hoverColor: "#173358"
+        property color tone: "#FFF4F2"
+        property color fillColor: "#150A0D"
+        property color lineColor: "#3A2026"
+        property color hoverColor: "#2D171C"
         focusPolicy: Qt.NoFocus
         implicitHeight: 34
         leftPadding: 12
@@ -65,7 +68,7 @@ ApplicationWindow {
         background: Rectangle {
             radius: 10
             color: soft.enabled ? (soft.hovered || soft.down ? soft.hoverColor : soft.fillColor)
-                                : Qt.rgba(0.2, 0.3, 0.45, 0.2)
+                                : Qt.rgba(0.3, 0.18, 0.20, 0.22)
             border.width: 1
             border.color: soft.lineColor
             opacity: soft.enabled ? 1.0 : 0.55
@@ -84,9 +87,9 @@ ApplicationWindow {
     component IconButton: Button {
         id: iconButton
         property string iconName: "close"
-        property color iconColor: "#8ba3c7"
-        property color fillColor: "#0a172c"
-        property color hoverColor: "#173358"
+        property color iconColor: "#C99BA0"
+        property color fillColor: "#150A0D"
+        property color hoverColor: "#2D171C"
         property int iconSize: 16
         property int tileSize: 32
         focusPolicy: Qt.NoFocus
@@ -97,7 +100,7 @@ ApplicationWindow {
             radius: 10
             color: iconButton.hovered ? iconButton.hoverColor : iconButton.fillColor
             border.width: 1
-            border.color: Qt.rgba(0.48, 0.67, 0.98, 0.16)
+            border.color: Qt.rgba(1.0, 0.46, 0.44, 0.18)
         }
         contentItem: Item {
             ZbIcon {
@@ -123,36 +126,28 @@ ApplicationWindow {
                                          : sidebarCompact ? 76
                                          : (width < 1060 ? 196 : 226)
 
-    readonly property color bgDeep: "#040b18"
-    readonly property color bgNavy: "#071326"
-    readonly property color sidebarColor: "#08172c"
-    readonly property color panelColor: "#0c1f38"
-    readonly property color panelAlt: "#112a47"
-    readonly property color panelHover: "#173558"
-    readonly property color innerColor: "#081627"
-    readonly property color borderColor: Qt.rgba(0.48, 0.67, 0.98, 0.16)
-    readonly property color borderStrong: Qt.rgba(0.39, 0.70, 1.0, 0.48)
-    readonly property color textColor: "#f2f7ff"
-    readonly property color mutedColor: "#8ba3c7"
-    readonly property color accentBlue: backend.accent === "cyan" ? "#22d3ee"
-                                     : backend.accent === "violet" ? "#a78bfa"
-                                     : backend.accent === "green" ? "#34d399"
-                                     : backend.accent === "amber" ? "#fbbf24"
-                                     : "#4c9dff"
-    readonly property color accentCyan: backend.accent === "cyan" ? "#7dd3fc"
-                                     : backend.accent === "violet" ? "#c4b5fd"
-                                     : backend.accent === "green" ? "#6ee7b7"
-                                     : backend.accent === "amber" ? "#fcd34d"
-                                     : "#43d4ff"
+    readonly property color bgDeep: "#080405"
+    readonly property color bgNavy: "#100709"
+    readonly property color sidebarColor: "#14090C"
+    readonly property color panelColor: "#1B0D11"
+    readonly property color panelAlt: "#261217"
+    readonly property color panelHover: "#361A20"
+    readonly property color innerColor: "#150A0D"
+    readonly property color borderColor: Qt.rgba(1.0, 0.46, 0.44, 0.18)
+    readonly property color borderStrong: Qt.rgba(1.0, 0.42, 0.40, 0.52)
+    readonly property color textColor: "#FFF4F2"
+    readonly property color mutedColor: "#C99BA0"
+    readonly property color accentBlue: "#FF4B4B"
+    readonly property color accentCyan: "#FF8C7D"
     readonly property color accentGreen: "#2dd4a0"
-    readonly property color accentRed: "#ff6b81"
+    readonly property color accentRed: "#FF6B75"
     readonly property color accentYellow: "#ffc857"
     readonly property color onAccent: "#ffffff"
-    readonly property color accentTint: Qt.rgba(accentBlue.r, accentBlue.g, accentBlue.b, 0.18)
+    readonly property color accentTint: Qt.rgba(1.0, 0.294, 0.294, 0.18)
     readonly property color greenTint: Qt.rgba(0.18, 0.83, 0.65, 0.16)
-    readonly property color redTint: Qt.rgba(1.0, 0.42, 0.51, 0.14)
+    readonly property color redTint: Qt.rgba(1.0, 0.42, 0.44, 0.16)
     readonly property color yellowTint: Qt.rgba(1.0, 0.78, 0.34, 0.15)
-    readonly property color overlayColor: "#c2030711"
+    readonly property color overlayColor: "#c2080405"
     readonly property int cardRadius: 20
 
     property string activePage: "overview"
@@ -249,7 +244,7 @@ ApplicationWindow {
         gradient: Gradient {
             GradientStop { position: 0.0; color: win.bgDeep }
             GradientStop { position: 0.45; color: win.bgNavy }
-            GradientStop { position: 1.0; color: "#030812" }
+            GradientStop { position: 1.0; color: "#040203" }
         }
     }
     RowLayout {
@@ -280,28 +275,24 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     spacing: 10
 
-                    Rectangle {
-                        implicitWidth: win.sidebarCompact ? 40 : 42
-                        implicitHeight: implicitWidth
-                        radius: 13
-                        gradient: Gradient {
-                            GradientStop { position: 0.0; color: win.accentCyan }
-                            GradientStop { position: 1.0; color: "#2563eb" }
-                        }
-                        ZbIcon {
-                            anchors.centerIn: parent
-                            iconName: "shield-check"
-                            px: win.sidebarCompact ? 21 : 23
-                            color: "#ffffff"
-                        }
+                    Image {
+                        objectName: "brandLogo"
+                        Layout.preferredWidth: win.sidebarCompact ? 40 : 42
+                        Layout.preferredHeight: Layout.preferredWidth
+                        Layout.alignment: Qt.AlignVCenter
+                        source: "qrc:/zoneblade.svg"
+                        sourceSize: Qt.size(84, 84)
+                        fillMode: Image.PreserveAspectFit
+                        smooth: true
                     }
                     ColumnLayout {
                         visible: !win.sidebarCompact
                         Layout.fillWidth: true
+                        Layout.minimumWidth: 0
                         spacing: 0
                         Label {
                             Layout.fillWidth: true
-                            text: "ZoneBlade"
+                            text: "Tomato VPN"
                             font.pixelSize: 18
                             font.bold: true
                             color: win.textColor
@@ -309,9 +300,11 @@ ApplicationWindow {
                         }
                         Label {
                             Layout.fillWidth: true
-                            text: qsTr("VPN for this computer")
-                            font.pixelSize: 10
+                            text: qsTr("Geography is not a crime (:")
+                            font.pixelSize: 9
                             color: win.mutedColor
+                            wrapMode: Text.Wrap
+                            maximumLineCount: 2
                             elide: Text.ElideRight
                         }
                     }
@@ -473,7 +466,7 @@ ApplicationWindow {
                                 for (var i = 0; i < data.length; ++i)
                                     if (data[i] > maxValue)
                                         maxValue = data[i]
-                                ctx.strokeStyle = "rgba(139,163,199,0.25)"
+                                ctx.strokeStyle = "rgba(201,155,160,0.25)"
                                 ctx.lineWidth = 1
                                 ctx.beginPath()
                                 ctx.moveTo(0, height - 1)
@@ -498,7 +491,7 @@ ApplicationWindow {
                                 ctx.lineTo(width, height)
                                 ctx.lineTo(0, height)
                                 ctx.closePath()
-                                ctx.fillStyle = "rgba(67,212,255,0.14)"
+                                ctx.fillStyle = "rgba(255,75,75,0.16)"
                                 ctx.fill()
                             }
                         }
@@ -574,7 +567,7 @@ ApplicationWindow {
                             }
                             Label {
                                 Layout.fillWidth: true
-                                text: backend.connected ? backend.statusText : qsTr("VPN for this computer")
+                                text: backend.connected ? backend.statusText : qsTr("Geography is not a crime (:")
                                 font.pixelSize: 11
                                 color: win.mutedColor
                                 elide: Text.ElideRight
@@ -641,6 +634,65 @@ ApplicationWindow {
                     }
 
                     // -------------------------------------------------------
+                    // Update manager banner
+                    Rectangle {
+                        objectName: "updateBanner"
+                        visible: backend.updateStatus === "available"
+                                 || backend.updateStatus === "downloading"
+                                 || backend.updateStatus === "ready"
+                                 || backend.updateStatus === "error"
+                        Layout.fillWidth: true
+                        implicitHeight: updateBannerRow.implicitHeight + 20
+                        radius: 16
+                        color: win.panelColor
+                        border.width: 1
+                        border.color: backend.updateStatus === "ready" || backend.updateStatus === "error"
+                                      ? win.borderStrong : win.borderColor
+
+                        RowLayout {
+                            id: updateBannerRow
+                            anchors.fill: parent
+                            anchors.margins: 12
+                            spacing: 10
+
+                            ZbIcon {
+                                iconName: "refresh"
+                                px: 16
+                                color: backend.updateStatus === "error" ? win.accentRed : win.accentCyan
+                            }
+                            Label {
+                                objectName: "updateStatusLabel"
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                text: backend.updateStatusText
+                                font.pixelSize: 12
+                                color: win.textColor
+                                wrapMode: Text.Wrap
+                            }
+                            SoftButton {
+                                objectName: "updateActionButton"
+                                visible: backend.updateReady
+                                text: qsTr("Restart and update")
+                                tone: win.accentCyan
+                                fillColor: win.accentTint
+                                lineColor: win.borderStrong
+                                hoverColor: win.panelHover
+                                onClicked: backend.applyUpdate()
+                            }
+                            SoftButton {
+                                objectName: "updateRetryButton"
+                                visible: backend.updateStatus === "error"
+                                text: qsTr("Retry")
+                                tone: win.textColor
+                                fillColor: win.panelAlt
+                                lineColor: win.borderColor
+                                hoverColor: win.panelHover
+                                onClicked: backend.checkForUpdates()
+                            }
+                        }
+                    }
+
+                    // -------------------------------------------------------
                     // Hero: power control, connection info and location panel
                     Rectangle {
                         id: heroCard
@@ -656,24 +708,22 @@ ApplicationWindow {
                             anchors.fill: parent
                             radius: parent.radius
                             gradient: Gradient {
-                                GradientStop { position: 0.0; color: "#122b4b" }
-                                GradientStop { position: 0.52; color: "#0c2039" }
-                                GradientStop { position: 1.0; color: "#091a30" }
+                                GradientStop { position: 0.0; color: "#3A171C" }
+                                GradientStop { position: 0.52; color: "#261015" }
+                                GradientStop { position: 1.0; color: "#190B0E" }
                             }
                         }
                         Image {
-                            anchors.right: parent.right
-                            anchors.top: parent.top
-                            anchors.topMargin: -14
-                            width: Math.max(parent.width * 0.72, 460)
-                            height: parent.height + 28
+                            objectName: "heroMap"
+                            anchors.fill: parent
                             source: "qrc:/world-map.png"
-                            fillMode: Image.PreserveAspectFit
-                            verticalAlignment: Image.AlignTop
-                            horizontalAlignment: Image.AlignRight
-                            opacity: 0.09
-                            visible: !win.rightToLeft
+                            fillMode: Image.PreserveAspectCrop
+                            horizontalAlignment: Image.AlignHCenter
+                            verticalAlignment: Image.AlignVCenter
+                            mirror: win.rightToLeft
+                            opacity: 0.17
                             smooth: true
+                            mipmap: true
                         }
                         GridLayout {
                             id: heroGrid
@@ -725,11 +775,11 @@ ApplicationWindow {
                                                 }
                                                 GradientStop {
                                                     position: 0.58
-                                                    color: backend.connected ? "#0f8f66" : "#2468e8"
+                                                    color: backend.connected ? "#0f8f66" : "#D92B3A"
                                                 }
                                                 GradientStop {
                                                     position: 1.0
-                                                    color: backend.connected ? "#0a6249" : "#0c2f70"
+                                                    color: backend.connected ? "#0a6249" : "#A31C2A"
                                                 }
                                             }
                                             border.width: 1
@@ -756,16 +806,17 @@ ApplicationWindow {
                                                         var ctx = getContext("2d")
                                                         ctx.clearRect(0, 0, width, height)
                                                         var c = width / 2
-                                                        var r = width * 0.32
+                                                        var r = width * 0.30
                                                         ctx.strokeStyle = iconColor
-                                                        ctx.lineWidth = Math.max(3, width * 0.095)
+                                                        ctx.lineWidth = Math.max(3, width * 0.088)
                                                         ctx.lineCap = "round"
                                                         ctx.beginPath()
-                                                        ctx.arc(c, c + 1, r, -Math.PI / 4, 3 * Math.PI / 4)
+                                                        // 270-degree ring with its opening centered at the top.
+                                                        ctx.arc(c, c + r * 0.08, r, -Math.PI * 0.28, Math.PI * 1.28)
                                                         ctx.stroke()
                                                         ctx.beginPath()
                                                         ctx.moveTo(c, c - r * 1.02)
-                                                        ctx.lineTo(c, c - r * 0.12)
+                                                        ctx.lineTo(c, c - r * 0.08)
                                                         ctx.stroke()
                                                     }
                                                 }
@@ -835,8 +886,8 @@ ApplicationWindow {
                                     text: qsTr("Set up this device")
                                     tone: win.onAccent
                                     fillColor: win.accentBlue
-                                    lineColor: "#7cc0ff"
-                                    hoverColor: "#2468e8"
+                                    lineColor: "#FF9A8C"
+                                    hoverColor: "#D92B3A"
                                     onClicked: accountDialog.open()
                                 }
 
@@ -847,11 +898,11 @@ ApplicationWindow {
                                     Layout.alignment: Qt.AlignHCenter
                                     horizontalAlignment: Text.AlignHCenter
                                     text: backend.mode === "tun"
-                                          ? qsTr("All system traffic goes through ZoneBlade while connected.")
+                                          ? qsTr("All system traffic goes through Tomato VPN while connected.")
                                           : backend.connected
                                             ? (backend.connectionMethod === "system-proxy"
-                                               ? qsTr("Protected by the system proxy. Apps that honor it go through ZoneBlade; restart apps that were already open.")
-                                               : qsTr("Apps that use the local HTTP or SOCKS proxy go through ZoneBlade."))
+                                               ? qsTr("Protected by the system proxy. Apps that honor it go through Tomato VPN; restart apps that were already open.")
+                                               : qsTr("Apps that use the local HTTP or SOCKS proxy go through Tomato VPN."))
                                             : qsTr("Ready to connect. Pick a server and a connection method below.")
                                     color: win.mutedColor
                                     font.pixelSize: 12
@@ -866,7 +917,7 @@ ApplicationWindow {
                                     Layout.preferredWidth: Math.min(Math.max(0, heroLeft.width), 420)
                                     Layout.preferredHeight: 44
                                     radius: 14
-                                    color: Qt.rgba(0.03, 0.08, 0.16, 0.72)
+                                    color: Qt.rgba(0.055, 0.022, 0.027, 0.76)
                                     border.width: 1
                                     border.color: win.borderColor
 
@@ -898,7 +949,7 @@ ApplicationWindow {
                                                     color: methodButton.highlighted ? win.accentBlue
                                                            : (methodButton.hovered ? win.panelHover : "transparent")
                                                     border.width: 1
-                                                    border.color: methodButton.highlighted ? "#7cc0ff" : "transparent"
+                                                    border.color: methodButton.highlighted ? "#FF9A8C" : "transparent"
                                                 }
                                                 contentItem: Item {
                                                     RowLayout {
@@ -948,14 +999,15 @@ ApplicationWindow {
 
                             // Connection details / selected location panel
                             Rectangle {
+                                objectName: "connectionDetailsCard"
                                 Layout.fillWidth: heroGrid.columns === 1
                                 Layout.minimumWidth: 0
-                                Layout.preferredWidth: heroGrid.columns === 1 ? -1 : 300
-                                Layout.maximumWidth: heroGrid.columns === 1 ? 100000 : 300
+                                Layout.preferredWidth: heroGrid.columns === 1 ? -1 : 336
+                                Layout.maximumWidth: heroGrid.columns === 1 ? 100000 : 336
                                 Layout.alignment: Qt.AlignTop
                                 implicitHeight: detailsColumn.implicitHeight + 36
                                 radius: 18
-                                color: Qt.rgba(0.025, 0.07, 0.14, 0.74)
+                                color: Qt.rgba(0.045, 0.018, 0.022, 0.78)
                                 border.width: 1
                                 border.color: win.borderColor
 
@@ -1219,7 +1271,7 @@ ApplicationWindow {
                         id: quickRow
                         Layout.fillWidth: true
                         columns: mainColumn.width >= 760 ? 2 : 1
-                        columnSpacing: 14
+                        columnSpacing: 12
                         rowSpacing: 14
 
                         Rectangle {
@@ -1283,7 +1335,7 @@ ApplicationWindow {
                                     columns: quickCountryGrid.width >= 430 ? 5
                                            : quickCountryGrid.width >= 300 ? 4
                                            : quickCountryGrid.width >= 220 ? 3 : 2
-                                    columnSpacing: 8
+                                    columnSpacing: 6
                                     rowSpacing: 8
 
                                     Repeater {
@@ -1294,7 +1346,7 @@ ApplicationWindow {
                                             objectName: "country_" + modelData.code
                                             Layout.fillWidth: true
                                             Layout.minimumWidth: 0
-                                            implicitHeight: 104
+                                            implicitHeight: 132
                                             focusPolicy: Qt.NoFocus
                                             padding: 0
                                             onClicked: backend.setCountry(modelData.code)
@@ -1312,8 +1364,8 @@ ApplicationWindow {
                                             contentItem: Item {
                                                 ColumnLayout {
                                                     anchors.fill: parent
-                                                    anchors.leftMargin: 9
-                                                    anchors.rightMargin: 9
+                                                    anchors.leftMargin: 6
+                                                    anchors.rightMargin: 6
                                                     anchors.topMargin: 8
                                                     anchors.bottomMargin: 7
                                                     spacing: 1
@@ -1352,6 +1404,8 @@ ApplicationWindow {
                                                         text: countryButton.modelData.name
                                                         font.pixelSize: 9
                                                         color: win.mutedColor
+                                                        wrapMode: Text.Wrap
+                                                        maximumLineCount: 2
                                                         elide: Text.ElideRight
                                                     }
                                                     Item { Layout.fillHeight: true }
@@ -1409,8 +1463,8 @@ ApplicationWindow {
                             visible: backend.connectionMethod !== "tun"
                             Layout.fillWidth: quickRow.columns === 1
                             Layout.minimumWidth: 0
-                            Layout.preferredWidth: quickRow.columns === 1 ? -1 : 252
-                            Layout.maximumWidth: quickRow.columns === 1 ? 100000 : 252
+                            Layout.preferredWidth: quickRow.columns === 1 ? -1 : 236
+                            Layout.maximumWidth: quickRow.columns === 1 ? 100000 : 236
                             implicitHeight: proxyColumn.implicitHeight + 36
                             radius: win.cardRadius
                             color: win.panelColor
@@ -1880,14 +1934,16 @@ ApplicationWindow {
         background: Rectangle {
             radius: 22
             gradient: Gradient {
-                GradientStop { position: 0.0; color: "#0d2039" }
-                GradientStop { position: 1.0; color: "#071326" }
+                GradientStop { position: 0.0; color: "#241014" }
+                GradientStop { position: 1.0; color: "#100709" }
             }
             border.color: win.borderStrong
             border.width: 1
         }
 
         contentItem: ColumnLayout {
+            LayoutMirroring.enabled: win.rightToLeft
+            LayoutMirroring.childrenInherit: true
             spacing: 12
 
             RowLayout {
@@ -2001,7 +2057,7 @@ ApplicationWindow {
                             focusPolicy: Qt.NoFocus
                             onClicked: {
                                 if (modelData.locked) {
-                                    locationDialog.notice = qsTr("%1 needs ZoneBlade Premium. Choose a free country or link a Premium account.").arg(modelData.name)
+                                    locationDialog.notice = qsTr("%1 needs Tomato VPN Premium. Choose a free country or link a Premium account.").arg(modelData.name)
                                 } else {
                                     const code = modelData.code
                                     locationDialog.notice = ""
@@ -2118,8 +2174,8 @@ ApplicationWindow {
         background: Rectangle {
             radius: 22
             gradient: Gradient {
-                GradientStop { position: 0.0; color: "#0d2039" }
-                GradientStop { position: 1.0; color: "#071326" }
+                GradientStop { position: 0.0; color: "#241014" }
+                GradientStop { position: 1.0; color: "#100709" }
             }
             border.color: win.borderStrong
             border.width: 1
@@ -2127,6 +2183,8 @@ ApplicationWindow {
 
         contentItem: ScrollView {
             id: accountScroll
+            LayoutMirroring.enabled: win.rightToLeft
+            LayoutMirroring.childrenInherit: true
             clip: true
             contentWidth: availableWidth
             ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
@@ -2227,7 +2285,7 @@ ApplicationWindow {
                             }
                             Label {
                                 Layout.fillWidth: true
-                                text: qsTr("ZoneBlade gives every installation a free device token. Register this device to get its own session, refreshed automatically. No browser, Chrome profile or linked account is needed.")
+                                text: qsTr("Tomato VPN gives every installation a free device token. Register this device to get its own session, refreshed automatically. No browser, Chrome profile or linked account is needed.")
                                 wrapMode: Text.Wrap
                                 font.pixelSize: 12
                                 color: win.mutedColor
@@ -2254,8 +2312,8 @@ ApplicationWindow {
                             background: Rectangle {
                                 radius: 12
                                 gradient: Gradient {
-                                    GradientStop { position: 0.0; color: registerButton.enabled ? win.accentBlue : "#36506f" }
-                                    GradientStop { position: 1.0; color: registerButton.enabled ? "#2468e8" : "#26384f" }
+                                    GradientStop { position: 0.0; color: registerButton.enabled ? win.accentBlue : "#4A2A30" }
+                                    GradientStop { position: 1.0; color: registerButton.enabled ? "#D92B3A" : "#2E181D" }
                                 }
                                 opacity: registerButton.down ? 0.85 : 1.0
                             }
@@ -2530,6 +2588,8 @@ ApplicationWindow {
         }
 
         contentItem: ColumnLayout {
+            LayoutMirroring.enabled: win.rightToLeft
+            LayoutMirroring.childrenInherit: true
             spacing: 12
 
             RowLayout {
@@ -2772,7 +2832,8 @@ ApplicationWindow {
 
                 Label {
                     Layout.fillWidth: true
-                    text: qsTr("Chain ZoneBlade through your own VPN or proxy client. Supports socks5://, http:// and https:// with optional user:password@.")
+                    horizontalAlignment: Text.AlignLeft
+                    text: qsTr("Chain Tomato VPN through your own VPN or proxy client. Supports socks5://, http:// and https:// with optional user:password@.")
                     wrapMode: Text.Wrap
                     font.pixelSize: 10
                     color: win.mutedColor
@@ -2987,7 +3048,7 @@ ApplicationWindow {
                     spacing: 10
                     Label {
                         Layout.fillWidth: true
-                        text: qsTr("Start ZoneBlade at login")
+                        text: qsTr("Start Tomato VPN at login")
                         font.pixelSize: 12
                         color: win.textColor
                         wrapMode: Text.Wrap
@@ -3034,69 +3095,57 @@ ApplicationWindow {
                 }
 
                 // -----------------------------------------------------------
-                // Appearance
+                // Language
                 Label {
-                    text: qsTr("Appearance")
+                    text: qsTr("Language")
                     font.pixelSize: 13
                     font.bold: true
                     color: win.textColor
                 }
 
-                Label {
-                    text: qsTr("Accent color")
-                    font.pixelSize: 12
-                    color: win.textColor
-                }
-
                 GridLayout {
                     Layout.fillWidth: true
-                    columns: 5
+                    columns: 2
                     columnSpacing: 8
+                    rowSpacing: 8
 
                     Repeater {
                         model: [
-                            { key: "blue", label: qsTr("Blue"), swatch: "#4c9dff" },
-                            { key: "cyan", label: qsTr("Cyan"), swatch: "#22d3ee" },
-                            { key: "violet", label: qsTr("Violet"), swatch: "#a78bfa" },
-                            { key: "green", label: qsTr("Green"), swatch: "#34d399" },
-                            { key: "amber", label: qsTr("Amber"), swatch: "#fbbf24" }
+                            { key: "system", label: qsTr("Follow system") },
+                            { key: "en", label: "English" },
+                            { key: "fa", label: "فارسی" },
+                            { key: "da", label: "Dansk" }
                         ]
                         delegate: Button {
-                            id: accentButton
+                            id: languageButton
                             required property var modelData
-                            objectName: "accent_" + modelData.key
+                            readonly property bool active: modelData.key === "system"
+                                                         ? translator.preference.length === 0
+                                                         : translator.preference === modelData.key
+                            objectName: "language_" + modelData.key
                             Layout.fillWidth: true
                             Layout.minimumWidth: 0
-                            Layout.preferredWidth: 92
                             implicitHeight: 34
                             text: modelData.label
-                            highlighted: backend.accent === modelData.key
+                            highlighted: active
                             focusPolicy: Qt.NoFocus
-                            onClicked: backend.setAccent(modelData.key)
+                            onClicked: translator.setLanguage(modelData.key)
                             background: Rectangle {
                                 radius: 8
-                                color: accentButton.highlighted ? win.accentTint
-                                       : (accentButton.hovered ? win.panelHover : win.innerColor)
-                                border.width: accentButton.highlighted ? 2 : 1
-                                border.color: accentButton.highlighted ? win.accentBlue : win.borderColor
+                                color: languageButton.highlighted ? win.accentTint
+                                       : (languageButton.hovered ? win.panelHover : win.innerColor)
+                                border.width: languageButton.highlighted ? 2 : 1
+                                border.color: languageButton.highlighted ? win.accentBlue : win.borderColor
                             }
-                            contentItem: RowLayout {
-                                spacing: 6
-                                Rectangle {
-                                    width: 10
-                                    height: 10
-                                    radius: 5
-                                    color: accentButton.modelData.swatch
-                                    Layout.alignment: Qt.AlignVCenter
-                                }
-                                Label {
-                                    Layout.fillWidth: true
-                                    text: accentButton.text
-                                    font.pixelSize: 11
-                                    font.bold: accentButton.highlighted
-                                    color: accentButton.highlighted ? win.accentBlue : win.textColor
-                                    elide: Text.ElideRight
-                                }
+                            contentItem: Label {
+                                Layout.fillWidth: true
+                                text: languageButton.text
+                                font.pixelSize: 12
+                                font.bold: languageButton.highlighted
+                                color: languageButton.highlighted ? win.accentBlue : win.textColor
+                                horizontalAlignment: Text.AlignHCenter
+                                verticalAlignment: Text.AlignVCenter
+                                elide: Text.ElideRight
                             }
                         }
                     }
@@ -3104,7 +3153,7 @@ ApplicationWindow {
 
                 Label {
                     Layout.fillWidth: true
-                    text: qsTr("Changes the highlight color used for buttons, cards and charts.")
+                    text: qsTr("Choose the app language. Right-to-left languages mirror the layout.")
                     wrapMode: Text.Wrap
                     font.pixelSize: 10
                     color: win.mutedColor
@@ -3298,9 +3347,75 @@ ApplicationWindow {
 
                 Label {
                     Layout.fillWidth: true
-                    text: qsTr("ZoneBlade Desktop runs sing-box as a local engine and talks to ZoneBlade's device API directly. No browser, Chrome profile or linked account is required.")
+                    text: qsTr("Tomato VPN Desktop runs sing-box as a local engine and talks to Tomato VPN's device API directly. No browser, Chrome profile or linked account is required.")
                     wrapMode: Text.Wrap
                     font.pixelSize: 11
+                    color: win.mutedColor
+                }
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    height: 1
+                    color: win.borderColor
+                    Layout.topMargin: 2
+                }
+
+                // -----------------------------------------------------------
+                // Updates
+                Label {
+                    text: qsTr("Updates")
+                    font.pixelSize: 13
+                    font.bold: true
+                    color: win.textColor
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 10
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        spacing: 3
+                        Label {
+                            objectName: "updateCurrentVersion"
+                            Layout.fillWidth: true
+                            text: qsTr("Current version: %1").arg(backend.updateCurrentVersion)
+                            font.pixelSize: 12
+                            color: win.textColor
+                        }
+                        Label {
+                            objectName: "updateSettingsStatus"
+                            Layout.fillWidth: true
+                            visible: text.length > 0
+                            text: backend.updateStatusText
+                            wrapMode: Text.Wrap
+                            font.pixelSize: 11
+                            color: backend.updateStatus === "error" ? win.accentRed : win.mutedColor
+                        }
+                    }
+                    SoftButton {
+                        objectName: "checkUpdatesButton"
+                        text: qsTr("Check for updates")
+                        enabled: backend.updateStatus !== "checking" && backend.updateStatus !== "downloading"
+                        onClicked: backend.checkForUpdates()
+                    }
+                    SoftButton {
+                        objectName: "installUpdateButton"
+                        visible: backend.updateReady
+                        text: qsTr("Restart and update")
+                        tone: win.accentCyan
+                        fillColor: win.accentTint
+                        lineColor: win.borderStrong
+                        hoverColor: win.panelHover
+                        onClicked: backend.applyUpdate()
+                    }
+                }
+
+                Label {
+                    Layout.fillWidth: true
+                    text: qsTr("Tomato VPN checks GitHub Releases on every launch and downloads the latest version automatically.")
+                    wrapMode: Text.Wrap
+                    font.pixelSize: 10
                     color: win.mutedColor
                 }
                 }
@@ -3329,6 +3444,8 @@ ApplicationWindow {
         }
 
         contentItem: ColumnLayout {
+            LayoutMirroring.enabled: win.rightToLeft
+            LayoutMirroring.childrenInherit: true
             spacing: 10
 
             RowLayout {
@@ -3401,6 +3518,8 @@ ApplicationWindow {
         onClosed: backend.cancelHumanCheck()
 
         contentItem: Item {
+            LayoutMirroring.enabled: win.rightToLeft
+            LayoutMirroring.childrenInherit: true
             Loader {
                 id: humanLoader
                 anchors.fill: parent
@@ -3493,6 +3612,8 @@ ApplicationWindow {
         }
 
         contentItem: ColumnLayout {
+            LayoutMirroring.enabled: win.rightToLeft
+            LayoutMirroring.childrenInherit: true
             spacing: 10
 
             Label {
@@ -3531,7 +3652,8 @@ ApplicationWindow {
             Label {
                 Layout.fillWidth: true
                 Layout.maximumWidth: 420
-                text: qsTr("ZoneBlade routes traffic through a country of your choice. The device token belongs to this app; no browser, Chrome profile or linked account is needed. A linked account and Premium can be managed from Account and device.")
+                horizontalAlignment: Text.AlignLeft
+                text: qsTr("Tomato VPN routes traffic through a country of your choice. The device token belongs to this app; no browser, Chrome profile or linked account is needed. A linked account and Premium can be managed from Account and device.")
                 wrapMode: Text.Wrap
                 font.pixelSize: 12
                 color: win.mutedColor

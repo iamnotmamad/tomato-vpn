@@ -213,7 +213,7 @@ class SessionStore(context: Context) {
 
 object ApiClient {
     private const val BASE = "https://api.zoneblade.com"
-    private const val USER_AGENT = "ZoneBlade-Android/0.2.0"
+    private const val USER_AGENT = "TomatoVPN-Android/0.2.0"
 
     private fun request(
         method: String,
@@ -339,7 +339,7 @@ object SessionKeeper {
         val maker = Build.MANUFACTURER?.trim().orEmpty()
         val model = Build.MODEL?.trim().orEmpty()
         val name = listOf(maker, model).filter { it.isNotEmpty() }.joinToString(" ")
-        return ("ZoneBlade Android (" + name.ifEmpty { "device" } + ")").take(80)
+        return ("Tomato VPN Android (" + name.ifEmpty { "device" } + ")").take(80)
     }
 
     fun ensureBlocking(

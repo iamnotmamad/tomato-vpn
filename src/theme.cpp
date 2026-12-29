@@ -12,13 +12,13 @@
 
 namespace {
 
-// Without Omarchy: a dark surface and Omarchy's fallback yellow.
+// Without Omarchy: Tomato VPN's dark red surface.
 const QHash<QString, QColor> &fallbackColors() {
     static const QHash<QString, QColor> colors{
-        {"accent", QColor("#FFD60A")},  {"background", QColor("#0e0e10")}, {"foreground", QColor("#e6e6e9")},
-        {"selection", QColor("#3a3a40")}, {"muted", QColor("#5c5c66")},    {"red", QColor("#f7768e")},
-        {"green", QColor("#9ece6a")},   {"yellow", QColor("#e0af68")},     {"orange", QColor("#ff9e64")},
-        {"blue", QColor("#7aa2f7")},    {"magenta", QColor("#bb9af7")},    {"cyan", QColor("#7dcfff")},
+        {"accent", QColor("#FF4B4B")},  {"background", QColor("#100709")}, {"foreground", QColor("#FFF4F2")},
+        {"selection", QColor("#3A1B21")}, {"muted", QColor("#8C5C64")},    {"red", QColor("#FF4B4B")},
+        {"green", QColor("#34D399")},   {"yellow", QColor("#FFC857")},     {"orange", QColor("#FF8C7D")},
+        {"blue", QColor("#FF6B75")},    {"magenta", QColor("#FF8C7D")},    {"cyan", QColor("#FF9A8C")},
     };
     return colors;
 }

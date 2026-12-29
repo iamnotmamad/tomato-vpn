@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
-Name=ZoneBlade
-Comment=Unofficial client for the ZoneBlade proxy service
+Name=Tomato VPN
+Comment=Tomato VPN — private, simple VPN client
 Exec=zoneblade
 Icon=zoneblade
 Terminal=false

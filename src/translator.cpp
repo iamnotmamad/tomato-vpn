@@ -27,6 +27,54 @@ QString Translator::language() const {
     return m_language;
 }
 
+QString Translator::preference() const {
+    QReadLocker locker(&m_lock);
+    return m_preferred;
+}
+
+void Translator::setPreferenceFile(const QString &path) {
+    m_preferenceFile = path;
+    QFile file(path);
+    QString preferred;
+    if (file.open(QIODevice::ReadOnly)) {
+        const QString code = QString::fromUtf8(file.readLine()).trimmed();
+        static const QRegularExpression valid("^[a-z]{2,3}(-[A-Za-z]{2})?$");
+        if (valid.match(code).hasMatch())
+            preferred = code;
+    }
+    {
+        QWriteLocker locker(&m_lock);
+        m_preferred = preferred;
+    }
+    reload();
+    emit changed();
+}
+
+void Translator::setLanguage(const QString &code) {
+    QString preferred = code.trimmed();
+    if (preferred == QLatin1String("system"))
+        preferred.clear();
+    static const QRegularExpression valid("^[a-z]{2,3}(-[A-Za-z]{2})?$");
+    if (!preferred.isEmpty() && !valid.match(preferred).hasMatch())
+        return;
+    if (preferred == this->preference())
+        return;
+    {
+        QWriteLocker locker(&m_lock);
+        m_preferred = preferred;
+    }
+    if (!m_preferenceFile.isEmpty()) {
+        QDir().mkpath(QFileInfo(m_preferenceFile).absolutePath());
+        QFile file(m_preferenceFile);
+        if (file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            file.write((preferred.isEmpty() ? QStringLiteral("system") : preferred).toUtf8() + '\n');
+            file.close();
+        }
+    }
+    reload();
+    emit changed();
+}
+
 bool Translator::isEmpty() const {
     QReadLocker locker(&m_lock);
     return m_strings.isEmpty();
@@ -129,7 +177,8 @@ void Translator::reload() {
         m_watcher.addPath(m_languageFile);
 
     // Catalogs are compiled in, so only a different language needs a reload.
-    const QString language = readLanguage(m_languageFile);
+    const QString preferred = preference();
+    const QString language = preferred.isEmpty() ? readLanguage(m_languageFile) : preferred;
     if (language == this->language())
         return;
 
