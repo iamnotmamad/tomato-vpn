@@ -47,7 +47,7 @@ Usage:
 Options:
   --yes, -y            Do not prompt.
   --version <version>  Install a specific release version.
-  --from-file <file>   Install a local ZoneBlade-<version>-linux-x64.tar.gz.
+  --from-file <file>   Install a local TomatoVPN-<version>-linux-x64.tar.gz.
   --dir <path>         Install directory (default: ~/.local/share/tomato).
   --bin-dir <path>     Launcher directory (default: ~/.local/bin).
   --check              Check for a newer release without installing.
@@ -173,7 +173,7 @@ if [ -n "$FROM_FILE" ]; then
   FROM_FILE="$(cd "$(dirname "$FROM_FILE")" && pwd)/$(basename "$FROM_FILE")"
   if [ -z "$VERSION" ]; then
     base="$(basename "$FROM_FILE")"
-    VERSION="$(printf '%s' "$base" | sed -nE 's/^ZoneBlade-([0-9][^-]*)-linux-x64\.tar\.gz$/\1/p')"
+    VERSION="$(printf '%s' "$base" | sed -nE 's/^TomatoVPN-([0-9][^-]*)-linux-x64\.tar\.gz$/\1/p')"
     [ -n "$VERSION" ] || VERSION="unknown"
   fi
   TAG="v${VERSION}"
@@ -209,7 +209,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-ASSET_NAME="ZoneBlade-$VERSION-linux-x64.tar.gz"
+ASSET_NAME="TomatoVPN-$VERSION-linux-x64.tar.gz"
 if [ -n "$FROM_FILE" ]; then
   ARCHIVE="$FROM_FILE"
 else

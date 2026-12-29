@@ -1,4 +1,4 @@
-// ZoneBlade wire protocol: session, proxy credentials, puzzle solver, config.
+// Tomato VPN wire protocol: session, proxy credentials, puzzle solver, config.
 #pragma once
 
 #include <QByteArray>
@@ -11,7 +11,7 @@
 
 namespace zb {
 
-// Public API origin of the ZoneBlade service.
+// Public API origin of the Tomato VPN service.
 inline constexpr const char *ApiBase = "https://api.zoneblade.com";
 // Free exit countries offered by the free plan, in display order.
 inline constexpr const char *FreeCountries = "GB,DE,US,JP,AU";
@@ -59,7 +59,7 @@ QStringList featuredCountries();
 QStringList allCountries();
 
 // Optional upstream HTTP/SOCKS proxy (a local VPN client or remote proxy)
-// that ZoneBlade's outbound is chained through.
+// that Tomato VPN's outbound is chained through.
 struct UpstreamProxy {
     bool configured = false;
     bool valid = false;
@@ -74,7 +74,7 @@ struct UpstreamProxy {
 };
 UpstreamProxy parseUpstreamProxy(const QString &raw);
 
-// Split-tunneling bypass entries: domains and IP ranges that skip ZoneBlade.
+// Split-tunneling bypass entries: domains and IP ranges that skip Tomato VPN.
 struct BypassList {
     QStringList domains;
     QStringList cidrs;
@@ -82,7 +82,7 @@ struct BypassList {
 };
 BypassList parseBypassList(const QString &raw);
 
-// Extra VPN features layered on top of the ZoneBlade outbound.
+// Extra VPN features layered on top of the Tomato VPN outbound.
 struct VpnOptions {
     QString upstreamProxy;          // socks5://, socks5h://, http:// or https:// URL
     QString dnsProvider = "cloudflare"; // cloudflare | google | quad9 | adguard

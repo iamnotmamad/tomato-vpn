@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Build and package ZoneBlade for Linux x64.
+# Build and package Tomato VPN for Linux x64.
 #
 # Produces:
-#   dist/ZoneBlade-<version>-linux-x64.tar.gz   self-contained folder (AppRun,
+#   dist/TomatoVPN-<version>-linux-x64.tar.gz   self-contained folder (AppRun,
 #                                                Qt runtime, sing-box, libcronet)
-#   dist/ZoneBlade-<version>-linux-x64.AppImage portable single-file bundle
+#   dist/TomatoVPN-<version>-linux-x64.AppImage portable single-file bundle
 #
 # Environment:
 #   ZONEBLADE_VERSION          override version read from CMakeLists.txt
@@ -26,7 +26,7 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 dist="${ZONEBLADE_DIST_DIR:-$root/dist}"
 version="${ZONEBLADE_VERSION:-$(sed -nE 's/^project\(zoneblade VERSION ([^ ]+).*/\1/p' "$root/CMakeLists.txt" | head -n1)}"
 if [ -z "$version" ]; then
-  echo "error: could not determine the ZoneBlade version from CMakeLists.txt" >&2
+  echo "error: could not determine the Tomato VPN version from CMakeLists.txt" >&2
   exit 1
 fi
 
@@ -155,7 +155,7 @@ if [ "${#stub_names[@]}" -gt 0 ]; then
 fi
 
 stage_root="$root/build/linux-package"
-name="ZoneBlade-$version-linux-x64"
+name="TomatoVPN-$version-linux-x64"
 appdir="$stage_root/$name"
 rm -rf "$appdir"
 mkdir -p "$appdir"

@@ -91,8 +91,8 @@ jobs:
       - name: Verify Linux packages
         run: |
           set -euo pipefail
-          tarball="$(ls dist/ZoneBlade-*-linux-x64.tar.gz)"
-          appimage="$(ls dist/ZoneBlade-*-linux-x64.AppImage)"
+          tarball="$(ls dist/TomatoVPN-*-linux-x64.tar.gz)"
+          appimage="$(ls dist/TomatoVPN-*-linux-x64.AppImage)"
           test -s "$tarball"
           test -x "$appimage"
           tar -tzf "$tarball" | grep -q '/usr/bin/zoneblade$'
@@ -128,8 +128,8 @@ jobs:
         with:
           name: linux-packages
           path: |
-            dist/ZoneBlade-*-linux-x64.tar.gz
-            dist/ZoneBlade-*-linux-x64.AppImage
+            dist/TomatoVPN-*-linux-x64.tar.gz
+            dist/TomatoVPN-*-linux-x64.AppImage
           if-no-files-found: error
 
   windows:
@@ -190,7 +190,7 @@ jobs:
       - name: Verify packages
         run: |
           set -euo pipefail
-          archive="$(ls dist/ZoneBlade-*-windows-x64.zip)"
+          archive="$(ls dist/TomatoVPN-*-windows-x64.zip)"
           installer="$(ls dist/TomatoVPN-Setup-*.exe)"
           test -s "$archive"
           test -s "$installer"
@@ -214,7 +214,7 @@ jobs:
         with:
           name: windows-package
           path: |
-            dist/ZoneBlade-*-windows-x64.zip
+            dist/TomatoVPN-*-windows-x64.zip
             dist/TomatoVPN-Setup-*.exe
           if-no-files-found: error
 
@@ -249,7 +249,7 @@ jobs:
       - name: Upload combined release assets
         uses: actions/upload-artifact@v4
         with:
-          name: zoneblade-release-assets
+          name: tomato-vpn-release-assets
           path: dist/*
           if-no-files-found: error
 

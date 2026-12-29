@@ -32,7 +32,7 @@ struct CountryEntry {
     const char *name;
 };
 
-// Generated from the ZoneBlade extension's country table.
+// Generated from the Tomato VPN extension's country table.
 const CountryEntry kCountryTable[] = {
 #include "countries.inc"
 };
@@ -497,7 +497,7 @@ QJsonObject buildSingBoxConfig(const QString &mode, const Session &session, cons
                          // off usable upstreams before they answer.
                          {"connect_timeout", connectTimeout}};
     if (tun) {
-        // Resolve the ZoneBlade gateway through a fixed-IP DoH bootstrap
+        // Resolve the Tomato VPN gateway through a fixed-IP DoH bootstrap
         // instead of the system resolver. In TUN mode the system resolver can
         // point at this tunnel (or another VPN's fake-IP DNS), which would
         // otherwise leave sing-box unable to resolve its own gateway. When an

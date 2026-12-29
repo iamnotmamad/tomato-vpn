@@ -231,7 +231,7 @@ QByteArray isoFromNow(qint64 seconds) {
     return QDateTime::currentDateTimeUtc().addSecs(seconds).toString("yyyy-MM-ddTHH:mm:ss.zzzZ").toLatin1();
 }
 
-// A tiny HTTP stub of the ZoneBlade device API, so backend flows can run in
+// A tiny HTTP stub of the Tomato VPN device API, so backend flows can run in
 // tests without touching the real service.
 class FakeApi : public QObject {
 public:
@@ -1129,7 +1129,7 @@ private slots:
         session.accessTokenExpiresAt = expiresSoon;
         session.refreshToken = "rt-1";
         session.plan = "free";
-        session.label = "ZoneBlade Desktop (test)";
+        session.label = "Tomato VPN Desktop (test)";
         QVERIFY(write(data.path() + "/session.json",
                       QJsonDocument(session.toJson()).toJson(QJsonDocument::Indented)));
 
@@ -1149,7 +1149,7 @@ private slots:
         QCOMPARE(stored.value("accessToken").toString(), QString("at-2"));
         QCOMPARE(stored.value("refreshToken").toString(), QString("rt-2"));
         QCOMPARE(stored.value("deviceId").toString(), QString("dev-own-001"));
-        QCOMPARE(backend.sessionLabel(), QString("ZoneBlade Desktop (test)"));
+        QCOMPARE(backend.sessionLabel(), QString("Tomato VPN Desktop (test)"));
         qunsetenv("ZONEBLADE_API_BASE");
     }
 
@@ -1323,7 +1323,7 @@ private slots:
         session.accessTokenExpiresAt = QString::fromLatin1(isoFromNow(900));
         session.refreshToken = "rt-1";
         session.plan = "free";
-        session.label = "ZoneBlade Desktop (test)";
+        session.label = "Tomato VPN Desktop (test)";
         QVERIFY(write(data.path() + "/session.json", QJsonDocument(session.toJson()).toJson()));
         {
             Backend backend(data.path());
@@ -1393,7 +1393,7 @@ private slots:
             QSettings settings(data.path() + "/settings.ini", QSettings::IniFormat);
             QCOMPARE(settings.value("country").toString(), QString("GB"));
         }
-        // On Premium every ZoneBlade exit is selectable.
+        // On Premium every Tomato VPN exit is selectable.
         session.plan = "premium";
         QVERIFY(write(data.path() + "/session.json", QJsonDocument(session.toJson()).toJson()));
         {
@@ -1488,7 +1488,7 @@ private slots:
         session.accessTokenExpiresAt = QString::fromLatin1(isoFromNow(900));
         session.refreshToken = "rt-1";
         session.plan = "free";
-        session.label = "ZoneBlade Desktop (test)";
+        session.label = "Tomato VPN Desktop (test)";
         QVERIFY(write(data.path() + "/session.json", QJsonDocument(session.toJson()).toJson()));
         {
             QSettings settings(data.path() + "/settings.ini", QSettings::IniFormat);
@@ -1529,7 +1529,7 @@ private slots:
         session.accessTokenExpiresAt = QString::fromLatin1(isoFromNow(900));
         session.refreshToken = "rt-1";
         session.plan = "free";
-        session.label = "ZoneBlade Desktop (test)";
+        session.label = "Tomato VPN Desktop (test)";
         QVERIFY(write(data.path() + "/session.json", QJsonDocument(session.toJson()).toJson()));
         const QString fakeSingBox = bin.path() + "/sing-box";
         QVERIFY(write(fakeSingBox, "#!/bin/sh\nexit 0\n"));
@@ -1611,7 +1611,7 @@ private slots:
         session.accessTokenExpiresAt = QString::fromLatin1(isoFromNow(900));
         session.refreshToken = "rt-1";
         session.plan = "free";
-        session.label = "ZoneBlade Desktop (test)";
+        session.label = "Tomato VPN Desktop (test)";
         QVERIFY(write(data.path() + "/session.json", QJsonDocument(session.toJson()).toJson()));
         QTcpServer probe;
         QVERIFY(probe.listen(QHostAddress::LocalHost, 0));
@@ -1721,7 +1721,7 @@ private slots:
         session.accessTokenExpiresAt = QString::fromLatin1(isoFromNow(900));
         session.refreshToken = "rt-1";
         session.plan = "free";
-        session.label = "ZoneBlade Desktop (test)";
+        session.label = "Tomato VPN Desktop (test)";
         QVERIFY(write(data.path() + "/session.json", QJsonDocument(session.toJson()).toJson()));
 
         QTcpServer httpProbe;
@@ -2113,7 +2113,7 @@ private slots:
         session.accessTokenExpiresAt = QString::fromLatin1(isoFromNow(900));
         session.refreshToken = "rt-1";
         session.plan = "free";
-        session.label = "ZoneBlade Desktop (test)";
+        session.label = "Tomato VPN Desktop (test)";
         QVERIFY(write(data.path() + "/session.json", QJsonDocument(session.toJson()).toJson()));
         QTcpServer probe;
         QVERIFY(probe.listen(QHostAddress::LocalHost, 0));
@@ -2156,7 +2156,7 @@ private slots:
             zb::Session session =
                 zb::Session::fromJson(api.sessionJson("dev-own-001", "at-own-1", "rt-1"));
             session.accessTokenExpiresAt = QString::fromLatin1(isoFromNow(900));
-            session.label = "ZoneBlade Desktop (test)";
+            session.label = "Tomato VPN Desktop (test)";
             QVERIFY(write(dir.path() + "/data/session.json",
                           QJsonDocument(session.toJson()).toJson()));
         }
@@ -2618,15 +2618,15 @@ private slots:
             return QJsonObject{{"name", name}, {"browser_download_url", "https://example.test/" + name}};
         };
         const QJsonArray assets{
-            asset("ZoneBlade-1.2.3-linux-x64.tar.gz"),
-            asset("ZoneBlade-1.2.3-linux-x64.AppImage"),
-            asset("ZoneBlade-1.2.3-windows-x64.zip"),
+            asset("TomatoVPN-1.2.3-linux-x64.tar.gz"),
+            asset("TomatoVPN-1.2.3-linux-x64.AppImage"),
+            asset("TomatoVPN-1.2.3-windows-x64.zip"),
             asset("TomatoVPN-Setup-1.2.3.exe"),
         };
         QCOMPARE(UpdateManager::selectAssetName(assets, "linux"),
-                 QString("ZoneBlade-1.2.3-linux-x64.tar.gz"));
+                 QString("TomatoVPN-1.2.3-linux-x64.tar.gz"));
         QCOMPARE(UpdateManager::selectAssetName(assets, "linux-appimage"),
-                 QString("ZoneBlade-1.2.3-linux-x64.AppImage"));
+                 QString("TomatoVPN-1.2.3-linux-x64.AppImage"));
         QCOMPARE(UpdateManager::selectAssetName(assets, "windows"),
                  QString("TomatoVPN-Setup-1.2.3.exe"));
         QCOMPARE(UpdateManager::selectAssetName(QJsonArray{}, "linux"), QString());
@@ -2643,8 +2643,8 @@ private slots:
             return QJsonObject{{"name", name}, {"browser_download_url", assetUrl}};
         };
         const QJsonArray assets{
-            asset("ZoneBlade-99.1.2-linux-x64.tar.gz"),
-            asset("ZoneBlade-99.1.2-linux-x64.AppImage"),
+            asset("TomatoVPN-99.1.2-linux-x64.tar.gz"),
+            asset("TomatoVPN-99.1.2-linux-x64.AppImage"),
             asset("TomatoVPN-Setup-99.1.2.exe"),
         };
         const QByteArray apiBody = QJsonDocument(QJsonObject{

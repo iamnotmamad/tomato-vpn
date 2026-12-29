@@ -1,5 +1,5 @@
 #!/bin/sh
-# AppRun for the ZoneBlade AppDir / AppImage / portable Linux tarball.
+# AppRun for the Tomato VPN AppDir / AppImage / portable Linux tarball.
 # Keeps the bundled Qt and libcronet libraries on the search path, including
 # for the sing-box child process which loads libcronet.so at runtime.
 if [ -n "${APPDIR:-}" ]; then

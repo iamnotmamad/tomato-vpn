@@ -11,7 +11,7 @@ class ZoneBladeApp : Application() {
             // gobind's RunOnJvm bridge needs an Android Context before libbox starts.
             go.Seq.setContext(this)
         } catch (t: Throwable) {
-            Log.w("ZoneBlade", "libbox native library is not available for this ABI", t)
+            Log.w("TomatoVPN", "libbox native library is not available for this ABI", t)
         }
     }
 }

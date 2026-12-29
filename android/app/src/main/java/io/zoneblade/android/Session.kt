@@ -15,7 +15,7 @@ import java.time.OffsetDateTime
 import java.util.Locale
 import java.util.concurrent.Executors
 
-private const val TAG = "ZoneBlade"
+private const val TAG = "TomatoVPN"
 
 class ApiException(val status: Int, message: String) : Exception(message)
 

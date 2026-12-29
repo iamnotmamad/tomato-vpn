@@ -1,6 +1,6 @@
 # Tomato VPN Windows build
 
-ZoneBlade builds as a 64-bit Windows GUI app (`zoneblade.exe`) with Qt 6.8 or
+Tomato VPN builds as a 64-bit Windows GUI app (`zoneblade.exe`) with Qt 6.8 or
 newer. The app itself is `src/main.cpp` plus `zoneblade_core`. `bin/build-windows`
 passes `ZONEBLADE_BUILD_TESTS=OFF` by default on Windows because the test suite
 drives Linux desktop tools; pass `ZONEBLADE_BUILD_TESTS=ON` to build the tests
@@ -16,7 +16,7 @@ and manual dispatches:
 2. loads the MSVC x64 environment with `ilammy/msvc-dev-cmd`,
 3. runs `bin/build-windows` with Ninja,
 4. lets `windeployqt` copy the Qt DLLs, plugins and QML modules beside the exe,
-5. uploads the runnable folder as the `zoneblade-windows-x64` artifact.
+5. uploads the runnable folder as the `tomato-vpn-windows-x64` artifact.
 
 The artifacts are under the workflow run's **Artifacts** section. Unzip the
 folder and run `zoneblade.exe`.
@@ -25,7 +25,7 @@ folder and run `zoneblade.exe`.
 (plus `v*` tags and manual dispatches). A version job assigns an increasing
 `semver` version to each commit; the Windows job builds that version, stages the
 app, runs `bin/package-windows` and publishes both
-`ZoneBlade-<version>-windows-x64.zip` (Qt, `sing-box.exe`, `libcronet.dll`, licenses)
+`TomatoVPN-<version>-windows-x64.zip` (Qt, `sing-box.exe`, `libcronet.dll`, licenses)
 and the Inno Setup installer `TomatoVPN-Setup-<version>.exe` to GitHub Releases.
 `bin/package-windows` can also be run locally against a deployed Windows folder;
 when Inno Setup (`ISCC.exe`) is available it builds the installer too (set
@@ -69,7 +69,7 @@ Useful variables:
 (default `build/windows/dist`, or the older `build/windows/zone blade`) and
 the sing-box folder from `ZONEBLADE_SINGBOX_DIR` (default: downloaded to
 `build/cache/sing-box-<version>-windows-amd64`), then writes
-`dist/ZoneBlade-<version>-windows-x64.zip`. For example, after staging a build:
+`dist/TomatoVPN-<version>-windows-x64.zip`. For example, after staging a build:
 
 ```bash
 ZONEBLADE_WIN_BUNDLE_DIR="build/windows/zone blade" \

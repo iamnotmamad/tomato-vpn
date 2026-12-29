@@ -1,4 +1,4 @@
-// Country codes and names from the ZoneBlade extension (1.0.13).
+// Country codes and names from the Tomato VPN extension (1.0.13).
 {"AD", "Andorra"},
 {"AE", "United Arab Emirates"},
 {"AF", "Afghanistan"},

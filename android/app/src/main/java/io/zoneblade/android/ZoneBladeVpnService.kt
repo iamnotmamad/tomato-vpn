@@ -103,7 +103,7 @@ class ZoneBladeVpnService : VpnService(), PlatformInterface {
         const val ACTION_RELOAD = "io.zoneblade.android.action.RELOAD"
         const val ACTION_STOP = "io.zoneblade.android.action.STOP"
         const val EXTRA_COUNTRY = "country"
-        private const val TAG = "ZoneBladeVpn"
+        private const val TAG = "TomatoVPNVpn"
         private const val CHANNEL_ID = "zoneblade-vpn"
         private const val NOTIFICATION_ID = 51
         private val mainHandler = Handler(Looper.getMainLooper())

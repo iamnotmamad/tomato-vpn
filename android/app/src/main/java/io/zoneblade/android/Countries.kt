@@ -5,7 +5,7 @@ import java.util.Locale
 data class Country(val code: String, val name: String)
 
 /**
- * The 180 exit locations offered by the ZoneBlade browser extension (1.0.13).
+ * The 180 exit locations offered by the Tomato VPN browser extension (1.0.13).
  * Featured locations come first, matching the extension and desktop app.
  */
 object Countries {

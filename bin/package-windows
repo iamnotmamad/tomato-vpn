@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Package a deployed Windows build into dist/ZoneBlade-<version>-windows-x64.zip
+# Package a deployed Windows build into dist/TomatoVPN-<version>-windows-x64.zip
 # with the Qt runtime, sing-box.exe, libcronet.dll and licenses bundled.
 #
 # Environment:
@@ -28,7 +28,7 @@ if [ -z "$py" ]; then
 fi
 version="${ZONEBLADE_VERSION:-$(sed -nE 's/^project\(zoneblade VERSION ([^ ]+).*/\1/p' "$root/CMakeLists.txt" | head -n1)}"
 if [ -z "$version" ]; then
-  echo "error: could not determine the ZoneBlade version from CMakeLists.txt" >&2
+  echo "error: could not determine the Tomato VPN version from CMakeLists.txt" >&2
   exit 1
 fi
 
@@ -74,7 +74,7 @@ for file in sing-box.exe libcronet.dll LICENSE; do
   fi
 done
 
-name="ZoneBlade-$version-windows-x64"
+name="TomatoVPN-$version-windows-x64"
 stage_root="$root/build/package"
 rm -rf "$stage_root/$name"
 mkdir -p "$stage_root/$name"

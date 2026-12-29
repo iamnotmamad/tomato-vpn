@@ -42,6 +42,6 @@ jobs:
       - name: Upload the Windows app
         uses: actions/upload-artifact@v4
         with:
-          name: zoneblade-windows-x64
+          name: tomato-vpn-windows-x64
           path: build/windows/dist/
           if-no-files-found: error

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build and sign the ZoneBlade Android release APK.
+# Build and sign the Tomato VPN Android release APK.
 # The signing password is entered manually in the terminal and is never
 # written to disk or passed on a command line.
 set -euo pipefail
@@ -36,7 +36,7 @@ fail() {
     exit 1
 }
 
-bold "ZoneBlade — release build & signing"
+bold "Tomato VPN — release build & signing"
 echo "Keystore: $KEYSTORE"
 echo
 
@@ -73,7 +73,7 @@ if [[ ! -f "$KEYSTORE" ]]; then
         -keyalg RSA \
         -keysize 4096 \
         -validity 10000 \
-        -dname "CN=ZoneBlade, OU=ZoneBlade, O=ZoneBlade, C=IR" \
+        -dname "CN=Tomato VPN, OU=Tomato VPN, O=Tomato VPN, C=IR" \
         -storepass:env ZONEBLADE_STORE_PASSWORD \
         -keypass:env ZONEBLADE_STORE_PASSWORD >/dev/null 2>&1; then
         rm -f "$KEYSTORE"
@@ -153,7 +153,7 @@ fi
 rm -f "$SIGN_LOG"
 
 mkdir -p "$DIST_DIR"
-OUT="$DIST_DIR/ZoneBlade-${VERSION}-release.apk"
+OUT="$DIST_DIR/TomatoVPN-${VERSION}-release.apk"
 cp -f "$APK" "$OUT"
 
 echo

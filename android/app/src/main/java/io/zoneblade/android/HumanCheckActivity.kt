@@ -26,7 +26,7 @@ import java.io.ByteArrayInputStream
 class HumanCheckActivity : Activity() {
     companion object {
         const val EXTRA_TOKEN = "token"
-        private const val TAG = "ZoneBlade"
+        private const val TAG = "TomatoVPN"
         private const val CHECK_URL = "https://zoneblade.com/human-check?theme=dark"
         private const val SITE_KEY = "0x4AAAAAAFaX3dUK3SJwjAPF"
     }

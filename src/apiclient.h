@@ -4,14 +4,14 @@
 #include <QNetworkAccessManager>
 #include <QObject>
 
-// Minimal asynchronous client for the ZoneBlade device API.
+// Minimal asynchronous client for the Tomato VPN device API.
 class ApiClient : public QObject {
     Q_OBJECT
 
 public:
     explicit ApiClient(QObject *parent = nullptr);
 
-    // Defaults to the public ZoneBlade API; tests point it at a local stub.
+    // Defaults to the public Tomato VPN API; tests point it at a local stub.
     void setBaseUrl(const QString &baseUrl) { m_baseUrl = baseUrl; }
 
     // Route API requests through the configured upstream VPN/proxy when one is

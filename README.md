@@ -1,8 +1,8 @@
 # Tomato VPN
 
-Tomato VPN is an unofficial ZoneBlade client for desktop (Linux, macOS, Windows) and Android.
+Tomato VPN is an unofficial Tomato VPN client for desktop (Linux, macOS, Windows) and Android.
 
-ZoneBlade is an HTTPS forward proxy, not a WireGuard/OpenVPN/WireShark-style VPN: the app
+Tomato VPN is an HTTPS forward proxy, not a WireGuard/OpenVPN/WireShark-style VPN: the app
 authenticates to `https://api.zoneblade.com`, gets a device session, and sends traffic through
 `<country>.free.zoneblade.com:443` (or `.gw.zoneblade.com` on a premium plan) using TLS + HTTP
 `CONNECT` with Basic auth (`<accessToken>:country-<CC>`). Both apps put a real data plane behind
@@ -22,10 +22,10 @@ page. Every new commit pushed to `master`/`main` automatically builds and publis
 | Platform | Asset | Notes |
 | --- | --- | --- |
 | Linux x64 (installer) | `installer.sh` | One-line installer, updater and uninstaller. |
-| Linux x64 (portable folder) | `ZoneBlade-<version>-linux-x64.tar.gz` | Bundles the Qt 6 runtime, `sing-box` 1.14.12 and `libcronet.so`. |
-| Linux x64 (AppImage) | `ZoneBlade-<version>-linux-x64.AppImage` | Single-file portable build of the same bundle. |
+| Linux x64 (portable folder) | `TomatoVPN-<version>-linux-x64.tar.gz` | Bundles the Qt 6 runtime, `sing-box` 1.14.12 and `libcronet.so`. |
+| Linux x64 (AppImage) | `TomatoVPN-<version>-linux-x64.AppImage` | Single-file portable build of the same bundle. |
 | Windows x64 (installer) | `TomatoVPN-Setup-<version>.exe` | Inno Setup installer with Start Menu/desktop shortcuts and an uninstaller. |
-| Windows x64 (portable zip) | `ZoneBlade-<version>-windows-x64.zip` | Bundles the Qt 6 runtime, `sing-box.exe` 1.14.12 and `libcronet.dll`. |
+| Windows x64 (portable zip) | `TomatoVPN-<version>-windows-x64.zip` | Bundles the Qt 6 runtime, `sing-box.exe` 1.14.12 and `libcronet.dll`. |
 
 Each release also includes `SHA256SUMS`. Verify downloads with `sha256sum -c SHA256SUMS` on
 Linux, or compare `Get-FileHash <file> -Algorithm SHA256` on Windows with the matching line.
@@ -61,12 +61,12 @@ Portable alternatives:
 
 ```bash
 # Portable folder
-tar -xzf ZoneBlade-<version>-linux-x64.tar.gz
-./ZoneBlade-<version>-linux-x64/AppRun
+tar -xzf TomatoVPN-<version>-linux-x64.tar.gz
+./TomatoVPN-<version>-linux-x64/AppRun
 
 # AppImage
-chmod +x ZoneBlade-<version>-linux-x64.AppImage
-./ZoneBlade-<version>-linux-x64.AppImage
+chmod +x TomatoVPN-<version>-linux-x64.AppImage
+./TomatoVPN-<version>-linux-x64.AppImage
 ```
 
 The bundle is built on Ubuntu 22.04, so it needs glibc 2.35 or newer. `sing-box` and
@@ -80,7 +80,7 @@ Run `TomatoVPN-Setup-<version>.exe` from the release page and follow the install
 Tomato VPN per-user with a Start Menu shortcut, optional desktop shortcut and an uninstaller in
 **Settings → Apps**. The installer and app executable use the Tomato icon.
 
-Alternatively, extract `ZoneBlade-<version>-windows-x64.zip` and run `zoneblade.exe` from the
+Alternatively, extract `TomatoVPN-<version>-windows-x64.zip` and run `zoneblade.exe` from the
 extracted folder, keeping all DLLs, `sing-box.exe` and `libcronet.dll` beside it.
 
 The embedded human check uses the system WebView2 runtime, which ships with Windows 11 and
@@ -138,7 +138,7 @@ bin/build-windows
 Windows build details (MSVC/MinGW requirements, Qt kit layout, cross-compilation and CI artifact)
 are in [`packaging/windows/README.md`](packaging/windows/README.md). The GitHub Actions
 `Windows` workflow builds the app with Qt 6.8.3 and uploads the deployed runnable folder as the
-`zoneblade-windows-x64` artifact. The `Release` workflow packages the full Windows zip with
+`tomato-vpn-windows-x64` artifact. The `Release` workflow packages the full Windows zip with
 `sing-box.exe` and `libcronet.dll` (see [Packaging and releases](#packaging-and-releases)).
 
 Tests: `ZONEBLADE_SINGBOX=/path/to/sing-box ./bin/test` — without `ZONEBLADE_SINGBOX` the
@@ -170,7 +170,7 @@ The main screen and Settings offer three methods:
   resolves through the system resolver, which can return fake IPs when another VPN TUN is active
   at the same time — prefer the HTTP proxy or remote DNS in that case.
 - **System tunnel (full VPN)** — `sing-box` creates a TUN interface and routes all system traffic
-  through ZoneBlade, with private IPs direct and DNS sniffed and hijacked into DoH through the
+  through Tomato VPN, with private IPs direct and DNS sniffed and hijacked into DoH through the
   proxy. The gateway (and any upstream proxy host) is resolved through a fixed-IP HTTPS
   bootstrap (`1.1.1.1`, TLS name `cloudflare-dns.com`, or through the upstream hop when one is
   configured) so the tunnel never depends on the host resolver or another VPN's fake-IP DNS.
@@ -183,7 +183,7 @@ country (the UI says so).
 
 ### Locations
 
-All **180 ZoneBlade exit locations** are listed in the location picker (featured locations first,
+All **180 Tomato VPN exit locations** are listed in the location picker (featured locations first,
 then alphabetical) with a search box by country name or code. The free
 plan unlocks 5 of them (GB, DE, US, JP, AU, shown as quick cards on the main screen); the other
 175 are marked **Premium** and cannot be selected on a free session. A Premium session can use
@@ -195,12 +195,12 @@ unavailable after a downgrade to Free, the app falls back to GB.
 Every feature below is written into the generated `sing-box` config (validated with
 `sing-box check` in the test suite) and applies live while connected:
 
-- **Upstream VPN (VPN chaining)** — chain ZoneBlade through an existing SOCKS5/HTTP/HTTPS proxy
+- **Upstream VPN (VPN chaining)** — chain Tomato VPN through an existing SOCKS5/HTTP/HTTPS proxy
   or VPN client such as Tor, a corporate proxy, or another sing-box/OpenVPN/WireGuard client that
   exposes a local proxy. Accepts `socks5://`, `socks5h://`, `socks://`, `http://` and `https://`
   URLs with optional `user:password@` and a port (IPv6 literals in brackets). A bare
   `host:port` defaults to `socks5://`. A built-in **Tor (9050)** preset fills
-  `socks5://127.0.0.1:9050`. In sing-box the ZoneBlade outbound gets `detour: "upstream"` and a
+  `socks5://127.0.0.1:9050`. In sing-box the Tomato VPN outbound gets `detour: "upstream"` and a
   real `socks`/`http` hop outbound is added (with TLS for `https` and credentials when present);
   credentials are never echoed back in the status line or summary. Invalid URLs are rejected in
   Settings and block connecting until fixed, and editing to an invalid value never reloads a
@@ -210,11 +210,11 @@ Every feature below is written into the generated `sing-box` config (validated w
 - **Block IPv6** — rejects `::/0` and, in TUN mode, sets `dns.strategy: "ipv4_only"`.
 - **Split tunneling bypass list** — comma/space/newline separated domains (`example.com`,
   `*.local`), IPs and CIDR ranges (`192.168.0.0/16`, `2001:db8::/32`). Matching traffic uses a
-  `direct` outbound and skips ZoneBlade; invalid entries are listed in the status text and
+  `direct` outbound and skips Tomato VPN; invalid entries are listed in the status text and
   ignored.
 - **VPN DNS** — choose the DoH resolver used in TUN mode: Cloudflare (`1.1.1.1`), Google
   (`8.8.8.8`), Quad9 (`9.9.9.9`) or AdGuard (`94.140.14.14`), always queried through the
-  ZoneBlade outbound. In TUN mode gateway and upstream hostnames are bootstrapped with a
+  Tomato VPN outbound. In TUN mode gateway and upstream hostnames are bootstrapped with a
   separate fixed-IP DoH query (`1.1.1.1` / `cloudflare-dns.com`), directly or through the
   configured upstream hop.
 - **Auto-connect on launch** — connects immediately at startup when a valid session exists.
@@ -252,7 +252,7 @@ click. The layout adapts to small windows (the overview is checked to fit at 673
 Free plan: 5 exit countries (GB, DE, US, JP, AU); Premium unlocks all 180 locations. Exit IP is
 verified through the active connection against `https://api.country.is/`. The app does not query
 `/api/v1/usage`, display a usage card, or enforce any usage limit; server-side free-tier rules
-still remain under ZoneBlade's control.
+still remain under Tomato VPN's control.
 
 ## Android
 
@@ -273,7 +273,7 @@ arm64-v8a + x86_64).
 
 For a signed release APK, run `android/build-release.sh`; it creates or unlocks a
 keystore under `android/keystore/` (gitignored), verifies the signature with
-`apksigner` and writes `dist/ZoneBlade-<version>-release.apk`. The signing
+`apksigner` and writes `dist/TomatoVPN-<version>-release.apk`. The signing
 password is requested interactively and is never written to disk.
 
 The engine is the prebuilt `libbox.so` from the official sing-box for Android 1.14.10 APK
@@ -291,7 +291,7 @@ source in `android/app/src/main/java/`. No NDK is required to build the APK. `ar
   `VpnService` with `FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED`, and runs libbox with a TUN inbound
   (`172.31.255.1/30`, auto/strict route, mixed stack, MTU 1500), DoH routed through the proxy
   (Cloudflare `1.1.1.1` by default; Google, Quad9 or AdGuard selectable in VPN features), private
-  IPs direct, everything else through the ZoneBlade HTTP outbound. Proxy hostnames are resolved
+  IPs direct, everything else through the Tomato VPN HTTP outbound. Proxy hostnames are resolved
   on the JVM side and passed to sing-box as IP addresses with TLS SNI set to the hostname;
   outbound sockets are `protect()`ed. IPv6 zone ids from Java interface addresses are stripped
   before passing prefixes to libbox.
@@ -319,7 +319,7 @@ source in `android/app/src/main/java/`. No NDK is required to build the APK. `ar
 
 - Verified live on an x86_64 Android emulator: the APK builds and installs, connects the VPN with
   consent, starts libbox on the TUN interface and reports the real exit IP through
-  `https://api.country.is/` once traffic is routed through the ZoneBlade HTTPS proxy. The
+  `https://api.country.is/` once traffic is routed through the Tomato VPN HTTPS proxy. The
   arm64-v8a runtime was not available in that environment, though its `libbox.so` comes from the
   same official 1.14.10 build.
 - Registration is puzzle-first. When the server rate-limits new installs, the Cloudflare
@@ -333,18 +333,18 @@ source in `android/app/src/main/java/`. No NDK is required to build the APK. `ar
 - `bin/package-linux` builds a Release binary, stages an AppDir with `linuxdeploy` and
   `linuxdeploy-plugin-qt` (downloaded to `build/tools/` on first use), bundles `sing-box` 1.14.12
   (`sing-box`, `libcronet.so` and its license), and writes
-  `dist/ZoneBlade-<version>-linux-x64.tar.gz` and
-  `dist/ZoneBlade-<version>-linux-x64.AppImage`. Set `ZONEBLADE_SKIP_BUILD=1` to reuse an
+  `dist/TomatoVPN-<version>-linux-x64.tar.gz` and
+  `dist/TomatoVPN-<version>-linux-x64.AppImage`. Set `ZONEBLADE_SKIP_BUILD=1` to reuse an
   existing Release build, `ZONEBLADE_SINGBOX_DIR` to use an already-extracted sing-box folder,
   or `ZONEBLADE_SKIP_APPIMAGE=1` to build only the tarball.
 - `bin/build-windows` builds `zoneblade.exe` and runs `windeployqt` on Windows;
   `bin/package-windows` adds `sing-box.exe`, `libcronet.dll`, the sing-box license, `README.md`
-  and the project license, then writes `dist/ZoneBlade-<version>-windows-x64.zip`. Point
+  and the project license, then writes `dist/TomatoVPN-<version>-windows-x64.zip`. Point
   `ZONEBLADE_WIN_BUNDLE_DIR` at a deployed app folder and `ZONEBLADE_SINGBOX_DIR` at a folder
   with `sing-box.exe`, `libcronet.dll` and `LICENSE` if they are not in the default locations.
 - `.github/workflows/release.yml` runs on `v*` tag pushes and on manual dispatch. It builds the
   Linux and Windows packages, generates `SHA256SUMS`, uploads a combined
-  `zoneblade-release-assets` workflow artifact (also for dispatches on branches) and, for tag
+  `tomato-vpn-release-assets` workflow artifact (also for dispatches on branches) and, for tag
   pushes, publishes a GitHub Release with those assets. The tag must match the version in
   `project(zoneblade VERSION ...)` in `CMakeLists.txt` — currently `0.2.0`, so tag `v0.2.0`.
 
@@ -354,15 +354,15 @@ source in `android/app/src/main/java/`. No NDK is required to build the APK. `ar
 ./bin/package-windows
 ```
 
-## Notes on the ZoneBlade service
+## Notes on the Tomato VPN service
 
-- ZoneBlade is a third-party service; this project is not affiliated with it. Use it for personal
-  use in line with ZoneBlade's terms.
+- Tomato VPN connects through a third-party proxy service; this project is not affiliated with it.
+  Use it for personal use in line with the service's terms.
 - The `JP` exit has been observed to fail from some networks (DNS returns a different host or
   connections reset/time out); GB/DE/US/AU were verified live from this environment, and GB was
   also verified through the Android emulator.
 - Free tier: 1 device session per install and 5 exit countries. Any monthly usage limit is
-  enforced by ZoneBlade's server, not by this client; the client does not query or display it.
+  enforced by Tomato VPN's server, not by this client; the client does not query or display it.
 
 ## Third-party components and license
 

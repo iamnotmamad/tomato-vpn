@@ -255,7 +255,7 @@ void Backend::applyAutoStart() {
     QSettings registry("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
                        QSettings::NativeFormat);
     // Drop the pre-rebrand entry so an upgrade never starts the app twice.
-    registry.remove("ZoneBlade");
+    registry.remove("ZoneBlade"); // remove pre-rebrand autostart entry
     if (m_autoStart)
         registry.setValue("Tomato VPN", QLatin1Char('"') + QDir::toNativeSeparators(appPath) + QLatin1Char('"'));
     else

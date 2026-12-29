@@ -1,4 +1,4 @@
-// Tomato VPN — unofficial desktop client for the ZoneBlade proxy service.
+// Tomato VPN — unofficial desktop client for the Tomato VPN proxy service.
 
 #include <QFont>
 #include <QFontDatabase>
