@@ -153,7 +153,7 @@ fi
 rm -f "$SIGN_LOG"
 
 mkdir -p "$DIST_DIR"
-OUT="$DIST_DIR/TomatoVPN-${VERSION}-release.apk"
+OUT="$DIST_DIR/TomatoVPN-${VERSION}-android.apk"
 cp -f "$APK" "$OUT"
 
 echo

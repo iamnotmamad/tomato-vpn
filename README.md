@@ -32,6 +32,7 @@ page. Every new commit pushed to `master`/`main` automatically builds and publis
 | Linux x64 (AppImage) | `TomatoVPN-<version>-linux-x64.AppImage` | Single-file portable build of the same bundle. |
 | Windows x64 (installer) | `TomatoVPN-Setup-<version>.exe` | Inno Setup installer with Start Menu/desktop shortcuts and an uninstaller. |
 | Windows x64 (portable zip) | `TomatoVPN-<version>-windows-x64.zip` | Bundles the Qt 6 runtime, `sing-box.exe` 1.14.12 and `libcronet.dll`. |
+| Android | `TomatoVPN-<version>-android.apk` | Signed release APK for arm64-v8a + x86_64, Android 8.0+. |
 
 Each release also includes `SHA256SUMS`. Verify downloads with `sha256sum -c SHA256SUMS` on
 Linux, or compare `Get-FileHash <file> -Algorithm SHA256` on Windows with the matching line.
@@ -262,6 +263,10 @@ still remain under Tomato VPN's control.
 
 ## Android
 
+Download `TomatoVPN-<version>-android.apk` from the release page and install it from your
+browser or with `adb install -r TomatoVPN-<version>-android.apk`. Release builds are signed
+with the repository's Android signing key and include both arm64-v8a and x86_64 engines.
+
 ### Build
 
 Requirements: JDK 17+ (a JDK 21 or newer runtime works; the Gradle wrapper uses Gradle 9.2.1),
@@ -279,8 +284,13 @@ arm64-v8a + x86_64).
 
 For a signed release APK, run `android/build-release.sh`; it creates or unlocks a
 keystore under `android/keystore/` (gitignored), verifies the signature with
-`apksigner` and writes `dist/TomatoVPN-<version>-release.apk`. The signing
+`apksigner` and writes `dist/TomatoVPN-<version>-android.apk`. The signing
 password is requested interactively and is never written to disk.
+
+The `Release` workflow builds and signs the Android APK on every push using the
+`ANDROID_KEYSTORE_BASE64`, `ANDROID_STORE_PASSWORD`, `ANDROID_KEY_PASSWORD` and
+`ANDROID_KEY_ALIAS` repository secrets, then publishes it alongside the Linux and
+Windows assets.
 
 The engine is the prebuilt `libbox.so` from the official sing-box for Android 1.14.10 APK
 (`lib/arm64-v8a/` and `lib/x86_64/`), with Java bindings generated from the sing-box 1.14.10
