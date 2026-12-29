@@ -6,6 +6,9 @@
 #ifndef AppVersion
   #define AppVersion "0.2.0"
 #endif
+#ifndef AppVersionNumeric
+  #define AppVersionNumeric "0.2.0.0"
+#endif
 
 #define MyAppName "Tomato VPN"
 #define MyAppVersion AppVersion
@@ -33,7 +36,7 @@ SolidCompression=yes
 WizardStyle=modern
 CloseApplications=yes
 RestartApplications=no
-VersionInfoVersion={#MyAppVersion}
+VersionInfoVersion={#AppVersionNumeric}
 VersionInfoProductName={#MyAppName}
 VersionInfoProductTextVersion={#MyAppVersion}
 VersionInfoCompany={#MyAppName}

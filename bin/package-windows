@@ -123,7 +123,20 @@ if [ "${ZONEBLADE_BUILD_INSTALLER:-1}" = 1 ]; then
   fi
   if [ -n "$iscc" ] && [ -x "$iscc" ]; then
     echo "Building Windows installer with Inno Setup..."
-    "$iscc" "/DAppVersion=$version" "$root/packaging/windows/tomato.iss"
+    version4="$version"
+    if [[ "$version4" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+      version4="$version4.0"
+    fi
+    iss="$root/packaging/windows/tomato.iss"
+    if command -v cygpath >/dev/null 2>&1; then
+      # Git Bash/MSYS would otherwise rewrite the /D define into a drive path,
+      # making ISCC treat it as a second script filename.
+      iss="$(cygpath -w "$iss")"
+      MSYS2_ARG_CONV_EXCL='*' MSYS_NO_PATHCONV=1 "$iscc" \
+        "/DAppVersion=$version" "/DAppVersionNumeric=$version4" "$iss"
+    else
+      "$iscc" "/DAppVersion=$version" "/DAppVersionNumeric=$version4" "$iss"
+    fi
     installer="$dist/TomatoVPN-Setup-$version.exe"
     if [ ! -s "$installer" ]; then
       echo "error: Inno Setup did not produce $installer" >&2

@@ -95,12 +95,13 @@ jobs:
           appimage="$(ls dist/TomatoVPN-*-linux-x64.AppImage)"
           test -s "$tarball"
           test -x "$appimage"
-          tar -tzf "$tarball" | grep -q '/usr/bin/zoneblade$'
-          tar -tzf "$tarball" | grep -q '/usr/bin/sing-box$'
-          tar -tzf "$tarball" | grep -q '/usr/lib/libcronet.so$'
-          tar -tzf "$tarball" | grep -q '/usr/share/tomato/installer.sh$'
-          tar -tzf "$tarball" | grep -q '/usr/share/tomato/tomato$'
-          tar -tzf "$tarball" | grep -q '/usr/share/tomato/VERSION$'
+          tar -tzf "$tarball" > "$RUNNER_TEMP/tarball.list"
+          grep -q '/usr/bin/zoneblade$' "$RUNNER_TEMP/tarball.list"
+          grep -q '/usr/bin/sing-box$' "$RUNNER_TEMP/tarball.list"
+          grep -q '/usr/lib/libcronet.so$' "$RUNNER_TEMP/tarball.list"
+          grep -q '/usr/share/tomato/installer.sh$' "$RUNNER_TEMP/tarball.list"
+          grep -q '/usr/share/tomato/tomato$' "$RUNNER_TEMP/tarball.list"
+          grep -q '/usr/share/tomato/VERSION$' "$RUNNER_TEMP/tarball.list"
 
           smoke="$RUNNER_TEMP/zoneblade-smoke"
           rm -rf "$smoke"

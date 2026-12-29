@@ -14,6 +14,12 @@ that:
 Neither app requires a Chrome/Chromium profile, browser storage or a linked account, and neither
 displays or enforces a usage limit.
 
+## Screenshots
+
+| Desktop | Android |
+| :---: | :---: |
+| <img src="docs/screenshots/desktop.png" alt="Tomato VPN desktop app" width="640"> | <img src="docs/screenshots/android.png" alt="Tomato VPN Android app" width="280"> |
+
 ## Downloads
 
 Prebuilt binaries are published on the [Releases](https://github.com/iamnotmamad/tomato-vpn/releases)
