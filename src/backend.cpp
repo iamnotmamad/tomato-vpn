@@ -1504,7 +1504,13 @@ void Backend::onEngineRunning() {
     m_bindRetries = 0;
     m_bindRetryPending = false;
     setError(QString());
-    setStatus("connected", tr("Connected through %1").arg(zb::countryName(m_country)));
+    setStatus("connecting", tr("Connecting to %1…").arg(zb::countryName(m_country)));
+    QTimer::singleShot(10000, this, [this] {
+        if (m_connectionState == "connecting" && m_exitIp.isEmpty()) {
+            setError(tr("Connection problem"));
+            setStatus("problem", tr("Connection problem"));
+        }
+    });
     startTrafficMonitor();
     if (m_mode == "proxy" && m_useSystemProxy)
         enableSystemProxy();
@@ -1639,7 +1645,7 @@ void Backend::checkExitIp() {
     }
     emit statusChanged();
 
-    if (m_connectionState != "connected") {
+    if (m_connectionState != "connected" && m_connectionState != "connecting") {
         m_ipChecking = false;
         emit statusChanged();
         return;
@@ -1659,7 +1665,7 @@ void Backend::checkExitIp() {
 }
 
 void Backend::requestExitCheck(quint64 seq) {
-    if (seq != m_exitCheckSeq || m_connectionState != "connected")
+    if (seq != m_exitCheckSeq || (m_connectionState != "connected" && m_connectionState != "connecting"))
         return;
     // sing-box restarts its listeners when it reloads a config, which closes
     // any pooled proxy connections, so never reuse a connection here.
@@ -1690,7 +1696,7 @@ void Backend::requestExitCheck(quint64 seq) {
                 || reply->error() == QNetworkReply::TemporaryNetworkFailureError
                 || reply->error() == QNetworkReply::NetworkSessionFailedError
                 || status == 502 || status == 503 || status == 504;
-            if (transient && m_exitRetryLeft > 0 && m_connectionState == "connected") {
+            if (transient && m_exitRetryLeft > 0 && (m_connectionState == "connected" || m_connectionState == "connecting")) {
                 --m_exitRetryLeft;
                 requestExitCheck(seq);
                 return;
@@ -1712,8 +1718,12 @@ void Backend::requestExitCheck(quint64 seq) {
                               ? static_cast<int>(QDateTime::currentMSecsSinceEpoch() - m_exitCheckStartedMs)
                               : -1;
         m_exitError.clear();
-        if (m_exitIp.isEmpty())
+        if (m_exitIp.isEmpty()) {
             m_exitError = tr("Exit check returned no address.");
+        } else {
+            setError(QString());
+            setStatus("connected", tr("Connected through %1").arg(zb::countryName(m_country)));
+        }
         emit statusChanged();
     });
 }

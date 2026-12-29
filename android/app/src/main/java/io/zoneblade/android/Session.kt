@@ -218,6 +218,14 @@ class SessionStore(context: Context) {
             prefs.edit().putStringSet("perAppPackages", clean).apply()
         }
 
+    var showPremiumCountries: Boolean
+        get() = prefs.getBoolean("showPremiumCountries", false)
+        set(value) { prefs.edit().putBoolean("showPremiumCountries", value).apply() }
+
+    var autoCountry: Boolean
+        get() = prefs.getBoolean("autoCountry", false)
+        set(value) { prefs.edit().putBoolean("autoCountry", value).apply() }
+
     var autoConnect: Boolean
         get() = prefs.getBoolean("autoConnect", false)
         set(value) {
