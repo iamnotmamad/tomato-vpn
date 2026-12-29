@@ -125,7 +125,19 @@ if [ -n "${ZONEBLADE_SINGBOX_DIR:-}" ]; then
   done
   cp -f "$ZONEBLADE_SINGBOX_DIR/sing-box.exe" "$dist/sing-box.exe"
   cp -f "$ZONEBLADE_SINGBOX_DIR/libcronet.dll" "$dist/libcronet.dll"
-  cp -f "$ZONEBLADE_SINGBOX_DIR/wintun.dll" "$dist/wintun.dll"
+  if [ -f "$ZONEBLADE_SINGBOX_DIR/wintun.dll" ]; then
+    cp -f "$ZONEBLADE_SINGBOX_DIR/wintun.dll" "$dist/wintun.dll"
+  else
+    echo "Downloading wintun.dll..."
+    curl -fL --retry 3 -o "$dist/wintun.zip" "https://www.wintun.net/builds/wintun-0.14.1.zip"
+    python3 - "$dist/wintun.zip" "$dist/wintun.dll" <<'PYEOF'
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as zf:
+    data = zf.read("wintun/bin/amd64/wintun.dll")
+open(sys.argv[2], "wb").write(data)
+PYEOF
+    rm -f "$dist/wintun.zip"
+  fi
   cp -f "$ZONEBLADE_SINGBOX_DIR/LICENSE" "$dist/LICENSE-sing-box.txt"
 elif [ -n "${ZONEBLADE_SINGBOX_EXE:-}" ]; then
   cp -f "$ZONEBLADE_SINGBOX_EXE" "$dist/sing-box.exe"
