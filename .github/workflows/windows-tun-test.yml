@@ -14,7 +14,7 @@ jobs:
         shell: pwsh
         run: |
           $dir = (Get-ChildItem -Recurse sb -Filter sing-box.exe).DirectoryName
-          Set-Content config.json '{"log":{"level":"info"},"inbounds":[{"type":"tun","tag":"tun-in","address":["172.31.255.1/30"],"auto_route":true,"strict_route":true,"mtu":1500,"stack":"gvisor"}],"outbounds":[{"type":"direct","tag":"direct"}],"route":{"final":"direct"}}'
+          Set-Content "$dir\config.json" '{"log":{"level":"info"},"inbounds":[{"type":"tun","tag":"tun-in","address":["172.31.255.1/30"],"auto_route":true,"strict_route":true,"mtu":1500,"stack":"gvisor"}],"outbounds":[{"type":"direct","tag":"direct"}],"route":{"final":"direct"}}'
           $p = Start-Process -FilePath "$dir\sing-box.exe" -ArgumentList 'run -c config.json' -WorkingDirectory $dir -PassThru -RedirectStandardOutput out.log -RedirectStandardError err.log
           Start-Sleep 8
           if ($p.HasExited) { Write-Host "EXITED code=$($p.ExitCode)"; Get-Content out.log,err.log; exit 1 }
