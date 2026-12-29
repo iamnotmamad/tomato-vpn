@@ -1508,10 +1508,8 @@ void Backend::onEngineRunning() {
     setError(QString());
     setStatus("connecting", tr("Connecting to %1…").arg(zb::countryName(m_country)));
     QTimer::singleShot(10000, this, [this] {
-        if (m_connectionState == "connecting" && m_exitIp.isEmpty()) {
-            setError(tr("Connection problem"));
+        if (m_connectionState == "connecting" && m_exitIp.isEmpty())
             setStatus("problem", tr("Connection problem"));
-        }
     });
     startTrafficMonitor();
     if (m_mode == "proxy" && m_useSystemProxy)
