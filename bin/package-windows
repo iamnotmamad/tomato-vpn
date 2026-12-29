@@ -67,7 +67,7 @@ with zipfile.ZipFile(archive) as zf:
 PY
   fi
 fi
-for file in sing-box.exe libcronet.dll LICENSE; do
+for file in sing-box.exe libcronet.dll wintun.dll LICENSE; do
   if [ ! -f "$sb_dir/$file" ]; then
     echo "error: $sb_dir/$file was not found." >&2
     exit 1
@@ -81,6 +81,7 @@ mkdir -p "$stage_root/$name"
 cp -a "$bundle"/. "$stage_root/$name"/
 cp -f "$sb_dir/sing-box.exe" "$stage_root/$name/sing-box.exe"
 cp -f "$sb_dir/libcronet.dll" "$stage_root/$name/libcronet.dll"
+cp -f "$sb_dir/wintun.dll" "$stage_root/$name/wintun.dll"
 cp -f "$sb_dir/LICENSE" "$stage_root/$name/LICENSE-sing-box.txt"
 cp -f "$root/LICENSE" "$stage_root/$name/LICENSE"
 cp -f "$root/README.md" "$stage_root/$name/README.md"
