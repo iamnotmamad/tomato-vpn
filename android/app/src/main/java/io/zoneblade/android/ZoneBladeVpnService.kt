@@ -128,6 +128,7 @@ class ZoneBladeVpnService : VpnService(), PlatformInterface {
     private var commandServer: CommandServer? = null
     private var tunPfd: ParcelFileDescriptor? = null
     @Volatile private var lastToken: String = ""
+    @Volatile private var lastPerAppSignature: String = ""
     @Volatile private var exitCheckSeq: Int = 0
     private var defaultListener: InterfaceUpdateListener? = null
     private var monitorCallback: ConnectivityManager.NetworkCallback? = null
@@ -331,15 +332,23 @@ class ZoneBladeVpnService : VpnService(), PlatformInterface {
                     failConnect(result.error)
                     return@runOnExecutor
                 }
+                val store = SessionStore(this)
+                val perApp = currentPerAppPlan(store)
+                // Android can only apply per-app allow/disallow rules when the
+                // VpnService interface is established, so a change must tear
+                // the tunnel down and rebuild it instead of a soft reload.
+                if (VpnState.running && lastPerAppSignature != perApp.signature) {
+                    tearDownEngine()
+                }
                 ensureServer()
                 val activeCountry = allowedCountry(session, country)
-                if (activeCountry != country) SessionStore(this).country = activeCountry
+                if (activeCountry != country) store.country = activeCountry
                 val config = buildConfig(session, activeCountry)
-                val options = OverrideOptions()
-                options.setAutoRedirect(false)
-                options.setIncludePackage(StringListIterator(emptyList()))
-                options.setExcludePackage(StringListIterator(emptyList()))
-                commandServer!!.startOrReloadService(config.toString(), options)
+                commandServer!!.startOrReloadService(
+                    config.toString(),
+                    buildOverrideOptions(perApp),
+                )
+                lastPerAppSignature = perApp.signature
                 lastToken = session.accessToken
                 VpnState.running = true
                 VpnState.connecting = false
@@ -393,18 +402,7 @@ class ZoneBladeVpnService : VpnService(), PlatformInterface {
     private fun stopVpn(finalError: String = "") {
         exitCheckSeq++
         runOnExecutor {
-            try {
-                commandServer?.closeService()
-            } catch (t: Throwable) {
-                Log.w(TAG, "closeService", t)
-            }
-            try {
-                commandServer?.close()
-            } catch (t: Throwable) {
-                Log.w(TAG, "close server", t)
-            }
-            commandServer = null
-            closeTun()
+            tearDownEngine()
             VpnState.running = false
             VpnState.connecting = false
             VpnState.exitIp = ""
@@ -418,6 +416,23 @@ class ZoneBladeVpnService : VpnService(), PlatformInterface {
         }
     }
 
+    /** Closes the running libbox service, command server and TUN device. */
+    private fun tearDownEngine() {
+        try {
+            commandServer?.closeService()
+        } catch (t: Throwable) {
+            Log.w(TAG, "closeService", t)
+        }
+        try {
+            commandServer?.close()
+        } catch (t: Throwable) {
+            Log.w(TAG, "close server", t)
+        }
+        commandServer = null
+        lastPerAppSignature = ""
+        closeTun()
+    }
+
     private fun closeTun() {
         try {
             tunPfd?.close()
@@ -425,6 +440,40 @@ class ZoneBladeVpnService : VpnService(), PlatformInterface {
             Log.w(TAG, "close tun", t)
         }
         tunPfd = null
+    }
+
+    private data class PerAppPlan(val mode: String, val packages: List<String>, val signature: String)
+
+    private fun currentPerAppPlan(store: SessionStore): PerAppPlan {
+        val mode = store.perAppMode
+        if (mode == PER_APP_OFF) return PerAppPlan(PER_APP_OFF, emptyList(), PER_APP_OFF)
+        val packages = store.perAppPackages
+            .asSequence()
+            .filter { it.isNotBlank() && it != packageName }
+            .filter { pkg ->
+                try {
+                    packageManager.getApplicationInfo(pkg, 0)
+                    true
+                } catch (t: Throwable) {
+                    false
+                }
+            }
+            .sorted()
+            .toList()
+        // An empty "only" selection would block every other app, so fall back
+        // to a plain, unrestricted VPN until the user picks apps.
+        if (packages.isEmpty()) return PerAppPlan(PER_APP_OFF, emptyList(), PER_APP_OFF)
+        return PerAppPlan(mode, packages, mode + ":" + packages.joinToString(","))
+    }
+
+    private fun buildOverrideOptions(plan: PerAppPlan): OverrideOptions {
+        val options = OverrideOptions()
+        options.setAutoRedirect(false)
+        val include = if (plan.mode == PER_APP_ONLY) plan.packages else emptyList()
+        val exclude = if (plan.mode == PER_APP_EXCLUDE) plan.packages else emptyList()
+        options.setIncludePackage(StringListIterator(include))
+        options.setExcludePackage(StringListIterator(exclude))
+        return options
     }
 
     private fun refreshTokenIfNeeded() {
@@ -445,17 +494,23 @@ class ZoneBladeVpnService : VpnService(), PlatformInterface {
         val session = result.session ?: return
         if (VpnState.running && session.accessToken != lastToken && session.isValid()) {
             try {
+                val store = SessionStore(this)
                 val activeCountry = allowedCountry(session, VpnState.country)
                 if (activeCountry != VpnState.country) {
-                    SessionStore(this).country = activeCountry
+                    store.country = activeCountry
                     VpnState.country = activeCountry
                 }
+                val perApp = currentPerAppPlan(store)
+                if (lastPerAppSignature != perApp.signature) {
+                    tearDownEngine()
+                }
+                ensureServer()
                 val config = buildConfig(session, activeCountry)
-                val options = OverrideOptions()
-                options.setAutoRedirect(false)
-                options.setIncludePackage(StringListIterator(emptyList()))
-                options.setExcludePackage(StringListIterator(emptyList()))
-                commandServer?.startOrReloadService(config.toString(), options)
+                commandServer?.startOrReloadService(
+                    config.toString(),
+                    buildOverrideOptions(perApp),
+                )
+                lastPerAppSignature = perApp.signature
                 lastToken = session.accessToken
                 VpnState.changed()
                 mainHandler.post {
@@ -869,17 +924,21 @@ class ZoneBladeVpnService : VpnService(), PlatformInterface {
                 }
             }
             forEachString(options.getIncludePackage()) { pkg ->
-                try {
-                    builder.addAllowedApplication(pkg)
-                } catch (e: PackageManager.NameNotFoundException) {
-                    Log.w(TAG, "include package $pkg is not installed")
+                if (pkg != packageName) {
+                    try {
+                        builder.addAllowedApplication(pkg)
+                    } catch (e: PackageManager.NameNotFoundException) {
+                        Log.w(TAG, "include package $pkg is not installed")
+                    }
                 }
             }
             forEachString(options.getExcludePackage()) { pkg ->
-                try {
-                    builder.addDisallowedApplication(pkg)
-                } catch (e: PackageManager.NameNotFoundException) {
-                    Log.w(TAG, "exclude package $pkg is not installed")
+                if (pkg != packageName) {
+                    try {
+                        builder.addDisallowedApplication(pkg)
+                    } catch (e: PackageManager.NameNotFoundException) {
+                        Log.w(TAG, "exclude package $pkg is not installed")
+                    }
                 }
             }
         }

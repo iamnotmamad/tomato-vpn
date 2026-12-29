@@ -1,4 +1,12 @@
-# Tomato VPN
+<p align="center">
+  <img src="share/zoneblade.svg" alt="Tomato VPN" width="96" height="96">
+</p>
+
+<h1 align="center">Tomato VPN</h1>
+
+<p align="center">
+  <a href="README.fa.md">فارسی</a> — <strong>جغرافیا جرم نیست (:</strong>
+</p>
 
 Tomato VPN is an unofficial Tomato VPN client for desktop (Linux, macOS, Windows) and Android.
 
@@ -273,19 +281,21 @@ Requirements: JDK 17+ (a JDK 21 or newer runtime works; the Gradle wrapper uses 
 Android SDK with platform 35 and build-tools 35/36, `ANDROID_HOME` (or `android/local.properties`
 with `sdk.dir=...`).
 
+Build and sign the release APK with `android/build-release.sh`; it creates or unlocks a
+dedicated release keystore under `android/keystore/` (gitignored), builds
+`:app:assembleRelease` (never a debug build), verifies the signature with `apksigner` and
+writes `dist/TomatoVPN-<version>-android.apk`. The signing password is requested
+interactively and is never written to disk. For scripting, export
+`ZONEBLADE_KEYSTORE`, `ZONEBLADE_STORE_PASSWORD`, `ZONEBLADE_KEY_PASSWORD` and
+`ZONEBLADE_KEY_ALIAS` and run:
+
 ```bash
-cd android
-./gradlew --offline :app:assembleDebug     # or omit --offline on a fresh machine
-adb install -r app/build/outputs/apk/debug/app-debug.apk
+android/build-release.sh
+adb install -r dist/TomatoVPN-<version>-android.apk
 ```
 
-Output: `android/app/build/outputs/apk/debug/app-debug.apk` (~160 MB, debug-signed,
-arm64-v8a + x86_64).
-
-For a signed release APK, run `android/build-release.sh`; it creates or unlocks a
-keystore under `android/keystore/` (gitignored), verifies the signature with
-`apksigner` and writes `dist/TomatoVPN-<version>-android.apk`. The signing
-password is requested interactively and is never written to disk.
+Output: a signed, non-debuggable release APK (~160 MB, arm64-v8a + x86_64). Debug builds are
+for local development only and are not part of any release.
 
 The `Release` workflow builds and signs the Android APK on every push using the
 `ANDROID_KEYSTORE_BASE64`, `ANDROID_STORE_PASSWORD`, `ANDROID_KEY_PASSWORD` and
@@ -322,6 +332,12 @@ source in `android/app/src/main/java/`. No NDK is required to build the APK. `ar
   (`ipv4_only` DNS), split-tunnel bypass list and DoH provider (Cloudflare/Google/Quad9/AdGuard)
   to the libbox TUN config. Changing a feature reloads the running VPN. Auto-connect on launch
   connects automatically when VPN consent is already granted.
+- **Per-app split tunneling** — Settings can limit the VPN to selected apps (allowlist) or let
+  selected apps bypass it (denylist). The app picker lists launchable apps with search and icons;
+  the selection is applied through libbox `OverrideOptions` and Android's `VpnService.Builder`.
+  Changing the mode or selected apps tears down and rebuilds the TUN so the new rules take effect
+  immediately. The app itself is always excluded from package lists, and an empty allowlist falls
+  back to an unrestricted VPN instead of blocking all traffic.
 - **Account** uses `/api/v1/devices/current`; there is no usage-limit screen and no
   `/api/v1/usage` call. Link-code sign-in is optional and opens the system browser; sign-out
   revokes the device and clears local state.
@@ -333,11 +349,13 @@ source in `android/app/src/main/java/`. No NDK is required to build the APK. `ar
 
 ### Android notes and verification
 
-- Verified live on an x86_64 Android emulator: the APK builds and installs, connects the VPN with
-  consent, starts libbox on the TUN interface and reports the real exit IP through
-  `https://api.country.is/` once traffic is routed through the Tomato VPN HTTPS proxy. The
-  arm64-v8a runtime was not available in that environment, though its `libbox.so` comes from the
-  same official 1.14.10 build.
+- Verified live on an x86_64 Android emulator with a signed, non-debuggable release APK: the APK
+  installs, connects the VPN with consent, starts libbox on the TUN interface and reports the real
+  exit IP through `https://api.country.is/` once traffic is routed through the Tomato VPN HTTPS
+  proxy. Per-app allowlist and denylist modes were checked against `dumpsys connectivity` (the
+  VPN network's UID set changes and the TUN is rebuilt) and the empty-allowlist save is rejected
+  in the UI. The arm64-v8a runtime was not available in that environment, though its `libbox.so`
+  comes from the same official 1.14.10 build.
 - Registration is puzzle-first. When the server rate-limits new installs, the Cloudflare
   Turnstile human check is shown inside the app's WebView (not Chrome) and still has to be
   completed; Cloudflare availability is outside the app's control.
@@ -358,11 +376,11 @@ source in `android/app/src/main/java/`. No NDK is required to build the APK. `ar
   and the project license, then writes `dist/TomatoVPN-<version>-windows-x64.zip`. Point
   `ZONEBLADE_WIN_BUNDLE_DIR` at a deployed app folder and `ZONEBLADE_SINGBOX_DIR` at a folder
   with `sing-box.exe`, `libcronet.dll` and `LICENSE` if they are not in the default locations.
-- `.github/workflows/release.yml` runs on `v*` tag pushes and on manual dispatch. It builds the
-  Linux and Windows packages, generates `SHA256SUMS`, uploads a combined
-  `tomato-vpn-release-assets` workflow artifact (also for dispatches on branches) and, for tag
-  pushes, publishes a GitHub Release with those assets. The tag must match the version in
-  `project(zoneblade VERSION ...)` in `CMakeLists.txt` — currently `0.2.0`, so tag `v0.2.0`.
+- `.github/workflows/release.yml` runs on every push to `master`/`main` and on manual
+  dispatch. It builds the Linux, Windows and signed Android packages, generates
+  `SHA256SUMS`, and publishes a GitHub Release whose version is
+  `major.minor.(base_patch + commit count)` from `project(zoneblade VERSION ...)` in
+  `CMakeLists.txt`. It also uploads a combined `tomato-vpn-release-assets` workflow artifact.
 
 ```bash
 # Reproduce a local release (the Windows zip needs a deployed Windows build):

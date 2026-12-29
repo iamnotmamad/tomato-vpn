@@ -52,7 +52,7 @@ if(WIN32)
   # SystemProxy uses InternetSetOptionW() from wininet; the WebView2 human
   # check uses the Win32/COM libraries below.
   target_link_libraries(zoneblade_core PUBLIC
-    wininet ole32 oleaut32 advapi32 shell32 shlwapi user32 version gdi32 ws2_32 iphlpapi)
+    dwmapi wininet ole32 oleaut32 advapi32 shell32 shlwapi user32 version gdi32 ws2_32 iphlpapi)
 endif()
 if(MSVC)
   # The sources are UTF-8; without this MSVC reads them in the system code page.

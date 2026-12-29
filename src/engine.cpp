@@ -16,6 +16,14 @@
 #include <QTcpServer>
 #include <QUrl>
 
+#if defined(Q_OS_WIN)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <string>
+#endif
+
 #include "zb.h"
 
 #if !defined(Q_OS_WIN)
@@ -25,6 +33,75 @@
 #endif
 
 namespace {
+
+#if defined(Q_OS_WIN)
+// sing-box is a console program. Launched from a GUI process it would open a
+// console window, so every helper we start (sing-box itself and PowerShell)
+// is created with CREATE_NO_WINDOW; elevated sing-box exes additionally get
+// -WindowStyle Hidden because Start-Process -Verb RunAs ignores the parent's
+// console flags.
+constexpr unsigned long kCreateNoWindow = 0x08000000UL;
+
+void hideProcessWindow(QProcess *process) {
+    if (!process)
+        return;
+    process->setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments *arguments) {
+        arguments->flags |= kCreateNoWindow;
+    });
+}
+
+QString quoteWindowsArgument(const QString &argument) {
+    if (!argument.isEmpty() && !argument.contains(QLatin1Char(' ')) && !argument.contains(QLatin1Char('\t'))
+        && !argument.contains(QLatin1Char('"')))
+        return argument;
+    QString quoted;
+    quoted.reserve(argument.size() + 2);
+    quoted += QLatin1Char('"');
+    int backslashes = 0;
+    for (const QChar character : argument) {
+        if (character == QLatin1Char('\\')) {
+            ++backslashes;
+        } else if (character == QLatin1Char('"')) {
+            quoted += QString(backslashes * 2 + 1, QLatin1Char('\\'));
+            quoted += character;
+            backslashes = 0;
+        } else {
+            if (backslashes > 0) {
+                quoted += QString(backslashes, QLatin1Char('\\'));
+                backslashes = 0;
+            }
+            quoted += character;
+        }
+    }
+    if (backslashes > 0)
+        quoted += QString(backslashes * 2, QLatin1Char('\\'));
+    quoted += QLatin1Char('"');
+    return quoted;
+}
+
+// Fire-and-forget hidden helper that keeps running if the GUI exits right
+// after requesting the stop (for example the elevated taskkill on quit).
+bool startDetachedHidden(const QString &program, const QStringList &arguments) {
+    QString executable = QStandardPaths::findExecutable(program);
+    if (executable.isEmpty())
+        executable = program;
+    QStringList parts;
+    parts << quoteWindowsArgument(QDir::toNativeSeparators(executable));
+    for (const QString &argument : arguments)
+        parts << quoteWindowsArgument(argument);
+    std::wstring commandLine = parts.join(QLatin1Char(' ')).toStdWString();
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION process{};
+    const BOOL started = CreateProcessW(nullptr, commandLine.data(), nullptr, nullptr, FALSE,
+                                        kCreateNoWindow, nullptr, nullptr, &startup, &process);
+    if (!started)
+        return false;
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+    return true;
+}
+#endif
 
 QString shellQuote(const QString &text) {
     QString quoted = text;
@@ -239,6 +316,9 @@ bool Engine::start(const QString &binary, const QString &configPath, int apiPort
     m_process = new QProcess(this);
     m_process->setProperty("zbElevated", elevated);
     m_process->setProcessChannelMode(QProcess::MergedChannels);
+#if defined(Q_OS_WIN)
+    hideProcessWindow(m_process);
+#endif
     connect(m_process, &QProcess::readyReadStandardOutput, this,
             [this] { appendLog(m_process->readAllStandardOutput()); });
     connect(m_process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
@@ -251,10 +331,17 @@ bool Engine::start(const QString &binary, const QString &configPath, int apiPort
         m_process->start(binary, {"run", "-c", configPath});
     } else {
 #if defined(Q_OS_WIN)
+        // Start-Process joins -ArgumentList with spaces, so quote the config
+        // path explicitly; both the helper PowerShell (CREATE_NO_WINDOW) and
+        // the elevated sing-box console (-WindowStyle Hidden) stay hidden.
         const QString script =
-            QStringLiteral("Start-Process -FilePath %1 -ArgumentList @('run','-c',%2) -Verb RunAs -PassThru "
-                           "| Select-Object -ExpandProperty Id | Out-File -Encoding ascii %3")
-                .arg(powerShellQuote(binary), powerShellQuote(configPath), powerShellQuote(pidFile));
+            QStringLiteral("$ErrorActionPreference = 'Stop'; "
+                           "$arguments = 'run -c \"' + %1 + '\"'; "
+                           "$process = Start-Process -FilePath %2 -ArgumentList $arguments "
+                           "-WorkingDirectory (Split-Path -Parent %2) -Verb RunAs "
+                           "-WindowStyle Hidden -PassThru; "
+                           "$process.Id | Out-File -Encoding ascii %3")
+                .arg(powerShellQuote(configPath), powerShellQuote(binary), powerShellQuote(pidFile));
         m_process->start("powershell", {"-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script});
 #elif defined(Q_OS_MACOS)
         const QString script = QStringLiteral("do shell script %1 with administrator privileges")
@@ -349,11 +436,15 @@ void Engine::stop() {
         }();
         if (!pid.isEmpty() && pid.toLongLong() > 1) {
 #if defined(Q_OS_WIN)
-            const QString script = QStringLiteral("Start-Process taskkill -ArgumentList '/PID',%1,'/F' -Verb RunAs "
-                                                  "-WindowStyle Hidden")
-                                       .arg(powerShellQuote(pid));
-            QProcess::startDetached("powershell",
-                                    {"-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script});
+            const QString script =
+                QStringLiteral("Start-Process taskkill -ArgumentList '/PID', %1, '/F' "
+                               "-Verb RunAs -WindowStyle Hidden -Wait")
+                    .arg(pid);
+            if (!startDetachedHidden(QStringLiteral("powershell"),
+                                     {"-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script})) {
+                QProcess::startDetached("powershell",
+                                        {"-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script});
+            }
 #elif defined(Q_OS_MACOS)
             const QString script = QStringLiteral("do shell script %1 with administrator privileges")
                                        .arg(appleScriptQuote(QStringLiteral("kill ") + pid));

@@ -18,6 +18,10 @@
 #include <csignal>
 #endif
 
+#if defined(Q_OS_WIN)
+#include "windows/windowtheme.h"
+#endif
+
 #if defined(ZONEBLADE_HAVE_WEBENGINE) && QT_VERSION < QT_VERSION_CHECK(6, 12, 0)
 #include <QtWebEngineQuick/QtWebEngineQuick>
 #endif
@@ -116,6 +120,11 @@ int main(int argc, char *argv[]) {
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;
+
+#if defined(Q_OS_WIN)
+    if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst()))
+        zb::applyTomatoWindowTheme(reinterpret_cast<HWND>(window->winId()));
+#endif
 
     auto showWindow = [&engine] {
         if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst())) {

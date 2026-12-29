@@ -1,4 +1,5 @@
 #include "windows/humancheck.h"
+#include "windows/windowtheme.h"
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -46,15 +47,15 @@ const char *const kHumanCheckScript = R"JS(
                 try {
                     var main = document.querySelector("main");
                     if (main) main.style.display = "none";
-                    document.documentElement.style.background = "#0a1220";
-                    if (document.body) document.body.style.background = "#0a1220";
+                    document.documentElement.style.background = "#100709";
+                    if (document.body) document.body.style.background = "#100709";
 
                     var overlay = document.createElement("div");
                     overlay.id = "__zbOverlay";
-                    overlay.style.cssText = "position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:20px;background:#0a1220;z-index:2147483647;";
+                    overlay.style.cssText = "position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:20px;background:#100709;z-index:2147483647;";
                     var brand = document.createElement("div");
                     brand.textContent = "Tomato VPN";
-                    brand.style.cssText = "font-family:Segoe UI,system-ui,sans-serif;font-size:20px;font-weight:700;color:#f2f7ff;letter-spacing:0.3px;";
+                    brand.style.cssText = "font-family:Segoe UI,system-ui,sans-serif;font-size:20px;font-weight:700;color:#fff4f2;letter-spacing:0.3px;";
                     var box = document.createElement("div");
                     box.id = "__zbTurnstile";
                     overlay.appendChild(brand);
@@ -203,13 +204,42 @@ void startNativeHumanCheck(QObject *context,
                     PostMessageW(hwnd, WM_CLOSE, 0, 0);
             }
 
+            const HWND windowHandle = window.window().ok()
+                                          ? static_cast<HWND>(window.window().value())
+                                          : nullptr;
             window.set_title("Tomato VPN");
             window.set_size(460, 560, WEBVIEW_HINT_NONE);
+            if (windowHandle) {
+                zb::applyTomatoWindowTheme(windowHandle);
+                RECT rect{};
+                MONITORINFO monitorInfo{sizeof(MONITORINFO)};
+                if (GetWindowRect(windowHandle, &rect)
+                    && GetMonitorInfoW(MonitorFromWindow(windowHandle, MONITOR_DEFAULTTONEAREST),
+                                       &monitorInfo)) {
+                    const RECT work = monitorInfo.rcWork;
+                    const int width = rect.right - rect.left;
+                    const int height = rect.bottom - rect.top;
+                    const int centeredX = work.left + (work.right - work.left - width) / 2;
+                    const int centeredY = work.top + (work.bottom - work.top - height) / 2;
+                    SetWindowPos(windowHandle, nullptr, centeredX < work.left ? work.left : centeredX,
+                                 centeredY < work.top ? work.top : centeredY, 0, 0,
+                                 SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+                }
+                SetForegroundWindow(windowHandle);
+            }
             window.bind("zbHumanToken", [&token](std::string request) {
                 const QString value = firstArgument(request);
                 if (!value.isEmpty() && token.empty()) {
                     token = value.toStdString();
-                    PostQuitMessage(0);
+                    HWND hwnd = nullptr;
+                    {
+                        std::lock_guard<std::mutex> lock(gMutex);
+                        hwnd = gWindow;
+                    }
+                    if (hwnd && IsWindow(hwnd))
+                        PostMessageW(hwnd, WM_CLOSE, 0, 0);
+                    else
+                        PostQuitMessage(0);
                 }
                 return std::string();
             });
@@ -217,7 +247,15 @@ void startNativeHumanCheck(QObject *context,
                 const QString value = firstArgument(request);
                 if (!value.isEmpty() && error.empty()) {
                     error = value.toStdString();
-                    PostQuitMessage(0);
+                    HWND hwnd = nullptr;
+                    {
+                        std::lock_guard<std::mutex> lock(gMutex);
+                        hwnd = gWindow;
+                    }
+                    if (hwnd && IsWindow(hwnd))
+                        PostMessageW(hwnd, WM_CLOSE, 0, 0);
+                    else
+                        PostQuitMessage(0);
                 }
                 return std::string();
             });

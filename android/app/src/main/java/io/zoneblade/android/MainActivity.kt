@@ -23,6 +23,7 @@ import android.graphics.Shader
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.widget.CheckBox
 import android.graphics.drawable.RippleDrawable
 import android.net.Uri
 import android.net.VpnService
@@ -135,6 +136,12 @@ class MainActivity : Activity() {
     private val countryChecks = LinkedHashMap<String, View>()
     private val countryTags = LinkedHashMap<String, TextView>()
     private val countryCodes = LinkedHashMap<String, TextView>()
+
+    private data class AppEntry(
+        val packageName: String,
+        val label: String,
+        val icon: Drawable?,
+    )
 
     private val vpnListener: () -> Unit = {
         val running = VpnState.running
@@ -1346,6 +1353,19 @@ class MainActivity : Activity() {
                 t("direct_rules_invalid", bypassRules.count, bypassRules.invalid.size)
             else -> t("direct_rules", bypassRules.count)
         }
+        val perAppCount = store.perAppPackages.size
+        val perAppSummary = when {
+            store.perAppMode == PER_APP_ONLY && perAppCount > 0 ->
+                t("per_app_only_short", perAppCount)
+            store.perAppMode == PER_APP_EXCLUDE && perAppCount > 0 ->
+                t("per_app_exclude_short", perAppCount)
+            else -> ""
+        }
+        val splitSummary = when {
+            perAppSummary.isEmpty() -> bypassSummary
+            bypassRules.count == 0 -> perAppSummary
+            else -> "$bypassSummary · $perAppSummary"
+        }
         val upstreamInvalid = VpnFeatures.parseUpstream(store.upstreamProxy).let { it.configured && !it.valid }
         featuresList.removeAllViews()
         val featureRows = listOf(
@@ -1353,7 +1373,7 @@ class MainActivity : Activity() {
             Triple(t("features_dns"), VpnFeatures.dnsProvider(store.dnsProvider).label, false),
             Triple(t("features_block_quic"), if (store.blockQuic) t("on") else t("off"), false),
             Triple(t("features_block_ipv6"), if (store.blockIpv6) t("blocked") else t("off"), false),
-            Triple(t("features_split"), bypassSummary, bypassRules.invalid.isNotEmpty()),
+            Triple(t("features_split"), splitSummary, bypassRules.invalid.isNotEmpty()),
             Triple(t("features_auto"), if (store.autoConnect) t("on") else t("off"), false),
         )
         for ((rowIndex, feature) in featureRows.withIndex()) {
@@ -1994,6 +2014,186 @@ class MainActivity : Activity() {
         styleDialog(dialog)
     }
 
+    private fun loadLaunchableApps(): List<AppEntry> {
+        val pm = packageManager
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val resolved = try {
+            pm.queryIntentActivities(intent, 0)
+        } catch (t: Throwable) {
+            emptyList()
+        }
+        val entries = LinkedHashMap<String, AppEntry>()
+        for (info in resolved) {
+            val activityInfo = info.activityInfo ?: continue
+            val pkg = activityInfo.packageName ?: continue
+            if (pkg.isEmpty() || pkg == packageName || entries.containsKey(pkg)) continue
+            val label = try {
+                info.loadLabel(pm).toString().trim().ifEmpty { pkg }
+            } catch (t: Throwable) {
+                pkg
+            }
+            val appIcon = try {
+                info.loadIcon(pm)
+            } catch (t: Throwable) {
+                null
+            }
+            entries[pkg] = AppEntry(pkg, label, appIcon)
+        }
+        return entries.values.sortedWith(
+            compareBy<AppEntry> { it.label.lowercase(Locale.ROOT) }.thenBy { it.packageName },
+        )
+    }
+
+    private fun showPerAppPickerDialog(
+        apps: List<AppEntry>,
+        initialSelected: Set<String>,
+        onDone: (Set<String>) -> Unit,
+    ) {
+        if (apps.isEmpty()) {
+            val dialog = AlertDialog.Builder(this)
+                .setTitle(t("per_app_picker_title"))
+                .setMessage(t("per_app_no_apps"))
+                .setPositiveButton(t("ok"), null)
+                .create()
+            dialog.show()
+            styleDialog(dialog)
+            return
+        }
+        val known = apps.mapTo(HashSet()) { it.packageName }
+        val selected = LinkedHashSet<String>().apply {
+            addAll(initialSelected.filter { it in known })
+        }
+
+        val container = LinearLayout(this)
+        container.orientation = LinearLayout.VERTICAL
+        container.layoutDirection = Loc.direction()
+        container.setPadding(dp(18), dp(6), dp(18), 0)
+
+        val search = makeInput(t("per_app_search"))
+        search.isSingleLine = true
+        container.addView(
+            search,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ),
+        )
+
+        val list = ListView(this)
+        list.divider = null
+        list.dividerHeight = 0
+        list.selector = ColorDrawable(Color.TRANSPARENT)
+        list.setBackgroundColor(Color.TRANSPARENT)
+        container.addView(
+            list,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                (resources.displayMetrics.heightPixels * 0.46f).toInt(),
+            ).apply { topMargin = dp(8) },
+        )
+
+        var filtered: List<AppEntry> = apps
+        val adapter = object : BaseAdapter() {
+            override fun getCount(): Int = filtered.size
+            override fun getItem(position: Int): Any = filtered[position]
+            override fun getItemId(position: Int): Long = position.toLong()
+
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
+                val entry = filtered[position]
+                val checked = entry.packageName in selected
+                val row = LinearLayout(this@MainActivity)
+                row.orientation = LinearLayout.HORIZONTAL
+                row.gravity = Gravity.CENTER_VERTICAL
+                row.layoutDirection = Loc.direction()
+                row.setPadding(dp(10), dp(7), dp(10), dp(7))
+                row.background = rounded(
+                    if (checked) CARD_ACTIVE else Color.TRANSPARENT,
+                    12,
+                    if (checked) ACCENT_HOT else null,
+                )
+                val iconView = ImageView(this@MainActivity)
+                if (entry.icon != null) {
+                    iconView.setImageDrawable(entry.icon)
+                } else {
+                    iconView.setImageResource(R.drawable.ic_brand)
+                }
+                row.addView(iconView, LinearLayout.LayoutParams(dp(34), dp(34)))
+
+                val column = LinearLayout(this@MainActivity)
+                column.orientation = LinearLayout.VERTICAL
+                val title = textView(entry.label, 14f, TEXT, weight = 2)
+                title.isSingleLine = true
+                title.ellipsize = TextUtils.TruncateAt.END
+                title.textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                column.addView(title)
+                val sub = textView(entry.packageName, 10f, MUTED)
+                sub.isSingleLine = true
+                sub.ellipsize = TextUtils.TruncateAt.END
+                sub.textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                column.addView(sub)
+                row.addView(
+                    column,
+                    LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        marginStart = dp(10)
+                        marginEnd = dp(8)
+                    },
+                )
+
+                val check = CheckBox(this@MainActivity)
+                check.buttonTintList = ColorStateList(
+                    arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                    intArrayOf(ACCENT_HOT, Color.parseColor("#8E6C70")),
+                )
+                check.isChecked = checked
+                check.isClickable = false
+                check.isFocusable = false
+                row.addView(check, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ))
+                return row
+            }
+        }
+        list.adapter = adapter
+
+        fun applyFilter(query: String) {
+            val q = query.trim().lowercase(Locale.ROOT)
+            filtered = if (q.isEmpty()) apps else apps.filter {
+                it.label.lowercase(Locale.ROOT).contains(q) ||
+                    it.packageName.lowercase(Locale.ROOT).contains(q)
+            }
+            adapter.notifyDataSetChanged()
+        }
+        applyFilter("")
+        search.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                applyFilter(s?.toString().orEmpty())
+            }
+        })
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(t("per_app_picker_title"))
+            .setView(container)
+            .setPositiveButton(t("save"), null)
+            .setNegativeButton(t("cancel"), null)
+            .create()
+        list.setOnItemClickListener { _, _, position, _ ->
+            val entry = filtered.getOrNull(position) ?: return@setOnItemClickListener
+            if (!selected.remove(entry.packageName)) selected.add(entry.packageName)
+            adapter.notifyDataSetChanged()
+        }
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                onDone(selected.toSet())
+                dialog.dismiss()
+            }
+        }
+        dialog.show()
+        styleDialog(dialog)
+    }
+
     private fun showSettingsDialog() {
         val scroll = ScrollView(this)
         scroll.layoutDirection = Loc.direction()
@@ -2159,6 +2359,72 @@ class MainActivity : Activity() {
         })
         updateBypassStatus()
 
+        // Per-app split tunneling
+        addLabel(t("settings_per_app"))
+        addHint(t("settings_per_app_desc"))
+        val perAppGroup = RadioGroup(this)
+        perAppGroup.orientation = RadioGroup.VERTICAL
+        perAppGroup.layoutDirection = Loc.direction()
+        val perAppOff = RadioButton(this)
+        perAppOff.id = View.generateViewId()
+        perAppOff.text = t("per_app_mode_off")
+        styleRadio(perAppOff)
+        val perAppOnly = RadioButton(this)
+        perAppOnly.id = View.generateViewId()
+        perAppOnly.text = t("per_app_mode_only")
+        styleRadio(perAppOnly)
+        val perAppExclude = RadioButton(this)
+        perAppExclude.id = View.generateViewId()
+        perAppExclude.text = t("per_app_mode_exclude")
+        styleRadio(perAppExclude)
+        perAppGroup.addView(perAppOff)
+        perAppGroup.addView(perAppOnly)
+        perAppGroup.addView(perAppExclude)
+        perAppGroup.check(
+            when (store.perAppMode) {
+                PER_APP_ONLY -> perAppOnly.id
+                PER_APP_EXCLUDE -> perAppExclude.id
+                else -> perAppOff.id
+            },
+        )
+        content.addView(perAppGroup)
+
+        var draftPerAppPackages = store.perAppPackages.toSet()
+        val perAppStatus = addStatus()
+        val chooseApps = makeButton(t("per_app_choose"), false)
+        content.addView(
+            chooseApps,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(44),
+            ).apply { topMargin = dp(8) },
+        )
+        fun updatePerAppStatus() {
+            perAppStatus.text = when (draftPerAppPackages.size) {
+                0 -> t("per_app_none_selected")
+                1 -> t("per_app_selected_one")
+                else -> t("per_app_selected_count", draftPerAppPackages.size)
+            }
+        }
+        updatePerAppStatus()
+        chooseApps.setOnClickListener {
+            val snapshot = draftPerAppPackages
+            try {
+                work.execute {
+                    val apps = loadLaunchableApps()
+                    main.post {
+                        if (isFinishing || isDestroyed) return@post
+                        showPerAppPickerDialog(apps, snapshot) { updated ->
+                            draftPerAppPackages = updated
+                            updatePerAppStatus()
+                        }
+                    }
+                }
+            } catch (t: Throwable) {
+                Toast.makeText(this, t.message ?: t("err_generic"), Toast.LENGTH_SHORT).show()
+            }
+        }
+
         // About
         addLabel(t("settings_about"))
         val versionName = try {
@@ -2203,6 +2469,15 @@ class MainActivity : Activity() {
                 val langIndex = langIds.indexOf(langGroup.checkedRadioButtonId)
                 val selectedLanguage =
                     languages.getOrNull(langIndex)?.code ?: Loc.language
+                val selectedPerAppMode = when (perAppGroup.checkedRadioButtonId) {
+                    perAppOnly.id -> PER_APP_ONLY
+                    perAppExclude.id -> PER_APP_EXCLUDE
+                    else -> PER_APP_OFF
+                }
+                if (selectedPerAppMode == PER_APP_ONLY && draftPerAppPackages.isEmpty()) {
+                    Toast.makeText(this, t("per_app_need_selection"), Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
                 val languageChanged = selectedLanguage != Loc.language
                 store.upstreamProxy = rawUpstream
                 store.blockQuic = quicSwitch.isChecked
@@ -2210,6 +2485,8 @@ class MainActivity : Activity() {
                 store.autoConnect = autoSwitch.isChecked
                 store.dnsProvider = VpnFeatures.dnsProviders[if (dnsIndex >= 0) dnsIndex else 0].key
                 store.bypassList = bypassField.text.toString()
+                store.perAppMode = selectedPerAppMode
+                store.perAppPackages = draftPerAppPackages
                 if (languageChanged) {
                     store.language = selectedLanguage
                     Loc.setLanguage(selectedLanguage)

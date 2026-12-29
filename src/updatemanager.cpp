@@ -1,11 +1,14 @@
 #include "updatemanager.h"
 
+#include <QCryptographicHash>
 #include <QCoreApplication>
+#include <QDebug>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QNetworkProxy>
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QProcess>
@@ -14,6 +17,8 @@
 #include <QStandardPaths>
 #include <QTimer>
 #include <QUrl>
+
+#include "zb.h"
 
 namespace {
 
@@ -42,10 +47,81 @@ QString repoSlug() {
     return qEnvironmentVariable("TOMATO_GITHUB_REPO", QStringLiteral("iamnotmamad/tomato-vpn"));
 }
 
+bool retryDirectAfterProxyError(QNetworkReply::NetworkError error) {
+    switch (error) {
+    case QNetworkReply::ConnectionRefusedError:
+    case QNetworkReply::HostNotFoundError:
+    case QNetworkReply::TimeoutError:
+    case QNetworkReply::ProxyConnectionRefusedError:
+    case QNetworkReply::ProxyConnectionClosedError:
+    case QNetworkReply::ProxyNotFoundError:
+    case QNetworkReply::ProxyTimeoutError:
+    case QNetworkReply::ProxyAuthenticationRequiredError:
+        return true;
+    default:
+        return false;
+    }
+}
+
+QString humanSize(qint64 bytes) {
+    if (bytes < 1024 * 1024)
+        return QStringLiteral("%1 KB").arg(qMax<qint64>(0, bytes) / 1024);
+    return QStringLiteral("%1 MB").arg(static_cast<double>(bytes) / (1024.0 * 1024.0), 0, 'f', 1);
+}
+
+QString sha256File(const QString &path) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    if (!hash.addData(&file))
+        return {};
+    return QString::fromLatin1(hash.result().toHex());
+}
+
+bool packageMatches(const QString &path, qint64 expectedSize, const QString &digest) {
+    const QFileInfo info(path);
+    if (!info.isFile() || info.size() <= 0)
+        return false;
+    if (expectedSize > 0 && info.size() != expectedSize)
+        return false;
+    if (!digest.isEmpty()) {
+        const QString expected = digest.startsWith("sha256:") ? digest.mid(7) : digest;
+        if (expected.size() == 64) {
+            const QString actual = sha256File(path);
+            if (actual.isEmpty() || actual.compare(expected, Qt::CaseInsensitive) != 0)
+                return false;
+        }
+    }
+    return true;
+}
+
 } // namespace
 
 UpdateManager::UpdateManager(QObject *parent) : QObject(parent) {
-    m_manager.setRedirectPolicy(QNetworkRequest::NoLessSafeRedirectPolicy);
+    for (QNetworkAccessManager *manager : {&m_manager, &m_upstreamManager}) {
+        manager->setProxy(QNetworkProxy(QNetworkProxy::NoProxy));
+        manager->setRedirectPolicy(QNetworkRequest::NoLessSafeRedirectPolicy);
+    }
+}
+
+void UpdateManager::setUpstreamProxy(const QString &raw) {
+    m_useUpstream = false;
+    m_upstreamManager.setProxy(QNetworkProxy(QNetworkProxy::NoProxy));
+    m_upstreamManager.clearConnectionCache();
+    const zb::UpstreamProxy upstream = zb::parseUpstreamProxy(raw);
+    if (!upstream.configured || !upstream.valid)
+        return;
+    QNetworkProxy::ProxyType type;
+    if (upstream.scheme == "socks5")
+        type = QNetworkProxy::Socks5Proxy;
+    else if (upstream.scheme == "http")
+        type = QNetworkProxy::HttpProxy;
+    else
+        return;
+    m_upstreamManager.setProxy(QNetworkProxy(type, upstream.host, static_cast<quint16>(upstream.port),
+                                             upstream.username, upstream.password));
+    m_useUpstream = true;
 }
 
 QString UpdateManager::currentVersion() const {
@@ -59,6 +135,10 @@ QString UpdateManager::downloadDirectory() const {
     if (root.isEmpty())
         root = QDir::homePath() + "/.local/share/zoneblade";
     return root + "/updates";
+}
+
+QString UpdateManager::partPath() const {
+    return QDir(downloadDirectory()).filePath(m_assetName) + ".part";
 }
 
 QString UpdateManager::platformKey() {
@@ -79,6 +159,14 @@ QString UpdateManager::statusText() const {
     if (m_status == "available")
         return tr("Tomato VPN %1 is available.").arg(m_latestVersion);
     if (m_status == "downloading") {
+        if (m_downloadTotal > 0) {
+            const QString percent = QString::number(
+                100.0 * static_cast<double>(m_downloaded) / static_cast<double>(m_downloadTotal), 'f', 1);
+            return tr("Downloading Tomato VPN %1… %2% (%3 of %4)")
+                .arg(m_latestVersion)
+                .arg(percent)
+                .arg(humanSize(m_downloaded), humanSize(m_downloadTotal));
+        }
         if (m_progress > 0)
             return tr("Downloading Tomato VPN %1… %2%").arg(m_latestVersion).arg(m_progress);
         return tr("Downloading Tomato VPN %1…").arg(m_latestVersion);
@@ -141,6 +229,14 @@ void UpdateManager::fail(const QString &message) {
     emit changed();
 }
 
+void UpdateManager::resetDownloadState() {
+    m_downloaded = 0;
+    m_downloadTotal = 0;
+    m_progressEmitBytes = 0;
+    m_downloadRangeRequested = false;
+    m_downloadHeadersChecked = false;
+}
+
 void UpdateManager::checkForUpdates(bool silent) {
     if (m_status == "checking" || m_status == "downloading" || m_status == "ready")
         return;
@@ -150,15 +246,22 @@ void UpdateManager::checkForUpdates(bool silent) {
         m_checkReply->deleteLater();
         m_checkReply = nullptr;
     }
+    cancelDownload();
+    resetDownloadState();
     m_available = false;
     m_progress = 0;
     m_error.clear();
     m_assetName.clear();
     m_assetUrl.clear();
+    m_assetDigest.clear();
+    m_assetSize = 0;
     m_downloadPath.clear();
     m_status = "checking";
     emit changed();
+    startCheckRequest(silent, m_useUpstream);
+}
 
+void UpdateManager::startCheckRequest(bool silent, bool viaUpstream) {
     QString api = qEnvironmentVariable("TOMATO_UPDATE_API_URL");
     if (api.isEmpty())
         api = QStringLiteral("https://api.github.com/repos/%1/releases/latest").arg(repoSlug());
@@ -166,22 +269,33 @@ void UpdateManager::checkForUpdates(bool silent) {
     request.setRawHeader("User-Agent", QByteArrayLiteral("TomatoVPN-Desktop/") + ZONEBLADE_VERSION);
     request.setRawHeader("Accept", "application/vnd.github+json");
     request.setTransferTimeout(20000);
-    QNetworkReply *reply = m_manager.get(request);
+    QNetworkReply *reply = (viaUpstream ? m_upstreamManager : m_manager).get(request);
     m_checkReply = reply;
-    connect(reply, &QNetworkReply::finished, this, [this, reply, silent] { finishCheck(reply, silent); });
+    connect(reply, &QNetworkReply::finished, this,
+            [this, reply, silent, viaUpstream] { finishCheck(reply, silent, viaUpstream); });
 }
 
-void UpdateManager::finishCheck(QNetworkReply *reply, bool silent) {
+void UpdateManager::finishCheck(QNetworkReply *reply, bool silent, bool viaUpstream) {
     if (m_checkReply == reply)
         m_checkReply = nullptr;
-    const QByteArray body = reply->readAll();
+    const QByteArray body = reply->isOpen() ? reply->readAll() : QByteArray();
     const int httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     const QNetworkReply::NetworkError networkError = reply->error();
     const QString networkMessage = reply->errorString();
+
+    if (viaUpstream && networkError != QNetworkReply::NoError && httpStatus == 0
+        && retryDirectAfterProxyError(networkError)) {
+        reply->deleteLater();
+        m_upstreamManager.clearConnectionCache();
+        startCheckRequest(silent, false);
+        return;
+    }
     reply->deleteLater();
 
     if (networkError != QNetworkReply::NoError || (httpStatus != 0 && (httpStatus < 200 || httpStatus >= 300))) {
+        (viaUpstream ? m_upstreamManager : m_manager).clearConnectionCache();
         if (silent) {
+            qWarning().noquote() << "Tomato VPN update check failed:" << networkMessage;
             m_status = "idle";
             m_error.clear();
             emit changed();
@@ -215,23 +329,43 @@ void UpdateManager::finishCheck(QNetworkReply *reply, bool silent) {
         return;
     }
     m_assetName = QFileInfo(assetName).fileName();
+    m_assetDigest.clear();
+    m_assetSize = 0;
     for (const QJsonValue &value : assets) {
         const QJsonObject asset = value.toObject();
-        if (asset.value("name").toString() == assetName) {
-            m_assetUrl = asset.value("browser_download_url").toString();
-            break;
-        }
+        if (asset.value("name").toString() != assetName)
+            continue;
+        m_assetUrl = asset.value("browser_download_url").toString();
+        m_assetDigest = asset.value("digest").toString().trimmed().toLower();
+        m_assetSize = qMax<qint64>(0, asset.value("size").toVariant().toLongLong());
+        break;
     }
     if (m_assetUrl.isEmpty()) {
         fail(tr("No update package was found for this platform."));
         return;
     }
-    const QString cached = QDir(downloadDirectory()).filePath(m_assetName);
-    if (QFileInfo(cached).isFile() && QFileInfo(cached).size() > 0) {
+    const QString directory = downloadDirectory();
+    const QString cached = QDir(directory).filePath(m_assetName);
+    const QString part = partPath();
+    if (packageMatches(cached, m_assetSize, m_assetDigest)) {
         m_downloadPath = cached;
         m_progress = 100;
         setStatus("ready");
         return;
+    }
+    if (QFileInfo::exists(cached))
+        QFile::remove(cached);
+    // A previous attempt may have finished the download but not renamed it.
+    if (packageMatches(part, m_assetSize, m_assetDigest)) {
+        if (QFile::rename(part, cached)) {
+            m_downloadPath = cached;
+            m_progress = 100;
+            setStatus("ready");
+            return;
+        }
+        QFile::remove(part);
+    } else if (QFileInfo::exists(part) && m_assetSize > 0 && QFileInfo(part).size() > m_assetSize) {
+        QFile::remove(part);
     }
     setStatus("available");
     downloadUpdate();
@@ -239,7 +373,8 @@ void UpdateManager::finishCheck(QNetworkReply *reply, bool silent) {
 
 void UpdateManager::cancelDownload() {
     if (m_downloadFile) {
-        m_downloadFile->close();
+        if (m_downloadFile->isOpen())
+            m_downloadFile->close();
         delete m_downloadFile;
         m_downloadFile = nullptr;
     }
@@ -259,6 +394,7 @@ void UpdateManager::downloadUpdate() {
         return;
     }
     cancelDownload();
+    resetDownloadState();
     const QString directory = downloadDirectory();
     if (!QDir().mkpath(directory)) {
         fail(tr("Could not save the update package."));
@@ -266,66 +402,202 @@ void UpdateManager::downloadUpdate() {
     }
     const QString target = QDir(directory).filePath(m_assetName);
     const QString part = target + ".part";
-    m_downloadFile = new QFile(part, this);
-    if (!m_downloadFile->open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-        delete m_downloadFile;
-        m_downloadFile = nullptr;
-        fail(tr("Could not save the update package."));
-        return;
+    qint64 offset = QFileInfo(part).isFile() ? QFileInfo(part).size() : 0;
+    if (offset > 0 && m_assetSize > 0 && offset > m_assetSize) {
+        QFile::remove(part);
+        offset = 0;
     }
-    m_progress = 0;
+    if (offset > 0 && packageMatches(part, m_assetSize, m_assetDigest)) {
+        QFile::remove(target);
+        if (QFile::rename(part, target)) {
+            m_downloadPath = target;
+            m_progress = 100;
+            setStatus("ready");
+            return;
+        }
+        QFile::remove(part);
+        offset = 0;
+    }
+    m_downloaded = offset;
+    m_downloadTotal = m_assetSize;
+    if (m_downloadTotal > 0)
+        m_progress = qBound(0, static_cast<int>(m_downloaded * 100 / m_downloadTotal), 100);
+    else
+        m_progress = 0;
     m_error.clear();
     m_downloadPath.clear();
+    m_downloadRangeRequested = offset > 0;
+    startDownload(m_useUpstream);
+}
+
+void UpdateManager::startDownload(bool viaUpstream) {
+    const QString part = partPath();
+    if (!m_downloadFile) {
+        m_downloadFile = new QFile(part, this);
+        QIODevice::OpenMode mode = QIODevice::WriteOnly;
+        mode |= m_downloaded > 0 ? QIODevice::Append : QIODevice::Truncate;
+        if (!m_downloadFile->open(mode)) {
+            delete m_downloadFile;
+            m_downloadFile = nullptr;
+            fail(tr("Could not save the update package."));
+            return;
+        }
+    }
+    m_downloadHeadersChecked = false;
 
     QNetworkRequest request{QUrl(m_assetUrl)};
     request.setRawHeader("User-Agent", QByteArrayLiteral("TomatoVPN-Desktop/") + ZONEBLADE_VERSION);
     request.setTransferTimeout(60000);
-    QNetworkReply *reply = m_manager.get(request);
+    if (m_downloadRangeRequested && m_downloaded > 0)
+        request.setRawHeader("Range", "bytes=" + QByteArray::number(m_downloaded) + "-");
+    QNetworkReply *reply = (viaUpstream ? m_upstreamManager : m_manager).get(request);
     m_downloadReply = reply;
     m_status = "downloading";
     emit changed();
 
+    connect(reply, &QNetworkReply::metaDataChanged, this, [this, reply] { handleDownloadHeaders(reply); });
     connect(reply, &QNetworkReply::readyRead, this, [this, reply] {
-        if (m_downloadFile && m_downloadFile->isOpen())
-            m_downloadFile->write(reply->readAll());
-    });
-    connect(reply, &QNetworkReply::downloadProgress, this, [this](qint64 received, qint64 total) {
-        if (total <= 0)
+        handleDownloadHeaders(reply);
+        if (!m_downloadFile || !m_downloadFile->isOpen())
             return;
-        const int percent = qBound(0, static_cast<int>(received * 100 / total), 100);
-        if (percent != m_progress) {
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (status >= 400)
+            return;
+        const QByteArray data = reply->readAll();
+        if (data.isEmpty())
+            return;
+        const qint64 written = m_downloadFile->write(data);
+        if (written <= 0)
+            return;
+        m_downloaded += written;
+        int percent = 0;
+        if (m_downloadTotal > 0)
+            percent = qBound(0, static_cast<int>(m_downloaded * 100 / m_downloadTotal), 100);
+        const bool percentChanged = percent != m_progress;
+        const bool sizeStep = qAbs(m_downloaded - m_progressEmitBytes) >= 8192;
+        if (percentChanged || sizeStep) {
             m_progress = percent;
+            m_progressEmitBytes = m_downloaded;
             emit changed();
         }
     });
-    connect(reply, &QNetworkReply::finished, this, [this, reply] { finishDownload(reply); });
+    connect(reply, &QNetworkReply::finished, this,
+            [this, reply, viaUpstream] { finishDownload(reply, viaUpstream); });
 }
 
-void UpdateManager::finishDownload(QNetworkReply *reply) {
+void UpdateManager::handleDownloadHeaders(QNetworkReply *reply) {
+    if (m_downloadHeadersChecked)
+        return;
+    const int httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    if (httpStatus == 0)
+        return;
+    m_downloadHeadersChecked = true;
+    if (httpStatus == 200) {
+        if (m_downloadRangeRequested && m_downloadFile && m_downloadFile->isOpen()) {
+            // The server ignored the Range header and is sending the whole
+            // package again; replace the partial file instead of appending.
+            m_downloadFile->close();
+            if (m_downloadFile->open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+                m_downloaded = 0;
+                m_downloadRangeRequested = false;
+                m_progressEmitBytes = 0;
+                m_progress = 0;
+            }
+        }
+        if (m_downloadTotal <= 0) {
+            const qint64 length = reply->header(QNetworkRequest::ContentLengthHeader).toLongLong();
+            if (length > 0)
+                m_downloadTotal = length;
+        }
+    } else if (httpStatus == 206) {
+        const QByteArray range = reply->rawHeader("Content-Range");
+        const int slash = range.lastIndexOf('/');
+        if (slash >= 0) {
+            bool ok = false;
+            const qint64 total = range.mid(slash + 1).trimmed().toLongLong(&ok);
+            if (ok && total > 0)
+                m_downloadTotal = total;
+        }
+        if (m_downloadTotal <= 0) {
+            const qint64 length = reply->header(QNetworkRequest::ContentLengthHeader).toLongLong();
+            if (length > 0)
+                m_downloadTotal = m_downloaded + length;
+        }
+    }
+}
+
+void UpdateManager::finishDownload(QNetworkReply *reply, bool viaUpstream) {
     if (m_downloadReply == reply)
         m_downloadReply = nullptr;
-    if (m_downloadFile) {
-        if (m_downloadFile->isOpen())
-            m_downloadFile->write(reply->readAll());
-        m_downloadFile->close();
-        delete m_downloadFile;
-        m_downloadFile = nullptr;
-    }
+    handleDownloadHeaders(reply);
     const int httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     const QNetworkReply::NetworkError networkError = reply->error();
     const QString networkMessage = reply->errorString();
-    reply->deleteLater();
+    const bool canReadBody = reply->isOpen() && httpStatus < 400;
+    const QByteArray remainder = canReadBody ? reply->readAll() : QByteArray();
+    if (m_downloadFile) {
+        if (!remainder.isEmpty() && m_downloadFile->isOpen()) {
+            const qint64 written = m_downloadFile->write(remainder);
+            if (written > 0)
+                m_downloaded += written;
+        }
+        if (m_downloadFile->isOpen())
+            m_downloadFile->close();
+        delete m_downloadFile;
+        m_downloadFile = nullptr;
+    }
 
-    const QString part = QDir(downloadDirectory()).filePath(m_assetName) + ".part";
+    if (viaUpstream && networkError != QNetworkReply::NoError && httpStatus == 0
+        && retryDirectAfterProxyError(networkError)) {
+        reply->deleteLater();
+        m_upstreamManager.clearConnectionCache();
+        m_downloadRangeRequested = m_downloaded > 0;
+        startDownload(false);
+        return;
+    }
+    reply->deleteLater();
+    (viaUpstream ? m_upstreamManager : m_manager).clearConnectionCache();
+
+    const QString part = partPath();
     const QString target = QDir(downloadDirectory()).filePath(m_assetName);
-    if (networkError != QNetworkReply::NoError || (httpStatus != 0 && httpStatus != 200)) {
+    if (httpStatus == 416) {
+        if (packageMatches(part, m_assetSize, m_assetDigest)) {
+            QFile::remove(target);
+            if (QFile::rename(part, target)) {
+                m_downloadPath = target;
+                m_progress = 100;
+                if (m_downloadTotal <= 0)
+                    m_downloadTotal = QFileInfo(target).size();
+                m_downloaded = QFileInfo(target).size();
+                setStatus("ready");
+                return;
+            }
+        }
         QFile::remove(part);
+        fail(tr("The update download was incomplete."));
+        return;
+    }
+    if (networkError != QNetworkReply::NoError
+        || (httpStatus != 0 && httpStatus != 200 && httpStatus != 206)) {
+        // Keep the partial file: the next attempt resumes with a Range request.
         fail(networkMessage.isEmpty() ? tr("The update download was incomplete.") : networkMessage);
         return;
     }
-    if (!QFileInfo::exists(part) || QFileInfo(part).size() <= 0) {
+    const QFileInfo partInfo(part);
+    if (!partInfo.isFile() || partInfo.size() <= 0) {
         QFile::remove(part);
         fail(tr("The update download was incomplete."));
+        return;
+    }
+    if (m_assetSize > 0 && partInfo.size() != m_assetSize) {
+        if (partInfo.size() > m_assetSize)
+            QFile::remove(part);
+        fail(tr("The update download was incomplete."));
+        return;
+    }
+    if (!packageMatches(part, m_assetSize, m_assetDigest)) {
+        QFile::remove(part);
+        fail(tr("The update package failed verification."));
         return;
     }
     QFile::remove(target);
@@ -335,6 +607,9 @@ void UpdateManager::finishDownload(QNetworkReply *reply) {
         return;
     }
     m_downloadPath = target;
+    m_downloaded = QFileInfo(target).size();
+    if (m_downloadTotal <= 0)
+        m_downloadTotal = m_downloaded;
     m_progress = 100;
     setStatus("ready");
 }

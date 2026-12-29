@@ -36,6 +36,10 @@ public:
 
     void setDownloadDirectory(const QString &directory) { m_downloadDir = directory; }
 
+    // Route update checks and downloads through the same optional upstream
+    // VPN/proxy that ApiClient uses, falling back to a direct connection.
+    void setUpstreamProxy(const QString &raw);
+
     Q_INVOKABLE void checkForUpdates(bool silent = false);
     Q_INVOKABLE void downloadUpdate();
     Q_INVOKABLE bool applyUpdate();
@@ -50,14 +54,21 @@ signals:
 private:
     void setStatus(const QString &status, const QString &error = {});
     void fail(const QString &message);
-    void finishCheck(QNetworkReply *reply, bool silent);
-    void finishDownload(QNetworkReply *reply);
+    void startCheckRequest(bool silent, bool viaUpstream);
+    void finishCheck(QNetworkReply *reply, bool silent, bool viaUpstream);
+    void startDownload(bool viaUpstream);
+    void handleDownloadHeaders(QNetworkReply *reply);
+    void finishDownload(QNetworkReply *reply, bool viaUpstream);
     void cancelDownload();
+    void resetDownloadState();
     QString downloadDirectory() const;
+    QString partPath() const;
     static QString platformKey();
     QString installedInstaller() const;
 
     QNetworkAccessManager m_manager;
+    QNetworkAccessManager m_upstreamManager;
+    bool m_useUpstream = false;
     QPointer<QNetworkReply> m_checkReply;
     QPointer<QNetworkReply> m_downloadReply;
     QFile *m_downloadFile = nullptr;
@@ -66,8 +77,15 @@ private:
     QString m_latestVersion;
     QString m_assetName;
     QString m_assetUrl;
+    QString m_assetDigest;
     QString m_downloadPath;
     QString m_error;
+    qint64 m_assetSize = 0;
+    qint64 m_downloaded = 0;
+    qint64 m_downloadTotal = 0;
+    qint64 m_progressEmitBytes = 0;
+    bool m_downloadRangeRequested = false;
+    bool m_downloadHeadersChecked = false;
     int m_progress = 0;
     bool m_available = false;
 };

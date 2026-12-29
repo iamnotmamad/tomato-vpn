@@ -2349,6 +2349,17 @@ private slots:
         QVERIFY(heroHint);
         QCOMPARE(heroHint->property("text").toString(), QString("Register this device to begin."));
 
+        // The account dialog's X button must close it (not only Escape),
+        // including where the ScrollView scrollbar overlays the content.
+        auto *closeAccount = item(accountContent, "accountCloseButton");
+        QVERIFY(closeAccount);
+        const QPoint closePoint =
+            closeAccount->mapToScene(QPointF(closeAccount->width() / 2, closeAccount->height() / 2)).toPoint();
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, closePoint);
+        QTRY_VERIFY(!accountDialog->property("visible").toBool());
+        QMetaObject::invokeMethod(accountDialog, "open");
+        QTRY_VERIFY(accountDialog->property("opened").toBool());
+
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!accountDialog->property("visible").toBool());
 
@@ -2701,6 +2712,247 @@ private slots:
             QTRY_COMPARE_WITH_TIMEOUT(offline.status(), QString("idle"), 5000);
             QVERIFY(offline.error().isEmpty());
         }
+        if (oldUrl.isEmpty())
+            qunsetenv("TOMATO_UPDATE_API_URL");
+        else
+            qputenv("TOMATO_UPDATE_API_URL", oldUrl);
+    }
+
+    void updateManagerUsesUpstreamProxyAndFallsBackDirectly() {
+        QTemporaryDir data;
+        QVERIFY(data.isValid());
+        const QByteArray apiBody = QJsonDocument(QJsonObject{
+            {"tag_name", "v0.2.0"},
+            {"assets", QJsonArray{}},
+        }).toJson(QJsonDocument::Compact);
+
+        QTcpServer proxy;
+        QVERIFY(proxy.listen(QHostAddress::LocalHost, 0));
+        QByteArray proxyRequestLine;
+        connect(&proxy, &QTcpServer::newConnection, this, [&] {
+            while (QTcpSocket *socket = proxy.nextPendingConnection()) {
+                auto buffer = std::make_shared<QByteArray>();
+                connect(socket, &QTcpSocket::readyRead, this, [socket, buffer, apiBody, &proxyRequestLine] {
+                    buffer->append(socket->readAll());
+                    if (!buffer->contains("\r\n\r\n"))
+                        return;
+                    proxyRequestLine = buffer->split('\n').value(0).trimmed();
+                    const QByteArray response = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                                                "Content-Length: " + QByteArray::number(apiBody.size())
+                                                + "\r\nConnection: close\r\n\r\n" + apiBody;
+                    socket->write(response);
+                    socket->flush();
+                    socket->disconnectFromHost();
+                });
+                connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+            }
+        });
+
+        const QByteArray oldUrl = qgetenv("TOMATO_UPDATE_API_URL");
+        qputenv("TOMATO_UPDATE_API_URL", "http://update.invalid/releases/latest");
+        {
+            UpdateManager updates;
+            updates.setDownloadDirectory(data.path());
+            updates.setUpstreamProxy(QString("http://127.0.0.1:%1").arg(proxy.serverPort()));
+            updates.checkForUpdates();
+            QTRY_COMPARE_WITH_TIMEOUT(updates.status(), QString("latest"), 5000);
+            QVERIFY2(proxyRequestLine.contains("update.invalid"), proxyRequestLine.constData());
+        }
+
+        // A dead upstream proxy must fall back to a direct connection.
+        QTcpServer direct;
+        QVERIFY(direct.listen(QHostAddress::LocalHost, 0));
+        connect(&direct, &QTcpServer::newConnection, this, [&] {
+            while (QTcpSocket *socket = direct.nextPendingConnection()) {
+                auto buffer = std::make_shared<QByteArray>();
+                connect(socket, &QTcpSocket::readyRead, this, [socket, buffer, apiBody] {
+                    buffer->append(socket->readAll());
+                    if (!buffer->contains("\r\n\r\n"))
+                        return;
+                    const QByteArray response = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                                                "Content-Length: " + QByteArray::number(apiBody.size())
+                                                + "\r\nConnection: close\r\n\r\n" + apiBody;
+                    socket->write(response);
+                    socket->flush();
+                    socket->disconnectFromHost();
+                });
+                connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+            }
+        });
+        QTcpServer dead;
+        QVERIFY(dead.listen(QHostAddress::LocalHost, 0));
+        const quint16 deadPort = dead.serverPort();
+        dead.close();
+        qputenv("TOMATO_UPDATE_API_URL",
+                QString("http://127.0.0.1:%1/releases/latest").arg(direct.serverPort()).toUtf8());
+        {
+            UpdateManager updates;
+            updates.setDownloadDirectory(data.path());
+            updates.setUpstreamProxy(QString("http://127.0.0.1:%1").arg(deadPort));
+            updates.checkForUpdates();
+            QTRY_COMPARE_WITH_TIMEOUT(updates.status(), QString("latest"), 5000);
+        }
+        if (oldUrl.isEmpty())
+            qunsetenv("TOMATO_UPDATE_API_URL");
+        else
+            qputenv("TOMATO_UPDATE_API_URL", oldUrl);
+    }
+
+    void backendRoutesUpdateChecksThroughConfiguredUpstreamProxy() {
+        QTemporaryDir data;
+        QVERIFY(data.isValid());
+        QTcpServer proxy;
+        QVERIFY(proxy.listen(QHostAddress::LocalHost, 0));
+        const QByteArray apiBody = QJsonDocument(QJsonObject{
+            {"tag_name", "v0.2.0"},
+            {"assets", QJsonArray{}},
+        }).toJson(QJsonDocument::Compact);
+        QByteArray requestLine;
+        connect(&proxy, &QTcpServer::newConnection, this, [&] {
+            while (QTcpSocket *socket = proxy.nextPendingConnection()) {
+                auto buffer = std::make_shared<QByteArray>();
+                connect(socket, &QTcpSocket::readyRead, this, [socket, buffer, apiBody, &requestLine] {
+                    buffer->append(socket->readAll());
+                    if (!buffer->contains("\r\n\r\n"))
+                        return;
+                    requestLine = buffer->split('\n').value(0).trimmed();
+                    const QByteArray response = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                                                "Content-Length: " + QByteArray::number(apiBody.size())
+                                                + "\r\nConnection: close\r\n\r\n" + apiBody;
+                    socket->write(response);
+                    socket->flush();
+                    socket->disconnectFromHost();
+                });
+                connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+            }
+        });
+        QVERIFY(write(data.filePath("settings.ini"),
+                      QString("[General]\nupstreamProxy=http://127.0.0.1:%1\n").arg(proxy.serverPort()).toUtf8()));
+        const QByteArray oldUrl = qgetenv("TOMATO_UPDATE_API_URL");
+        qputenv("TOMATO_UPDATE_API_URL", "http://update.invalid/releases/latest");
+        {
+            Backend backend(data.path());
+            backend.bootstrap();
+            backend.checkForUpdates();
+            QTRY_COMPARE_WITH_TIMEOUT(backend.updateStatus(), QString("latest"), 5000);
+            QVERIFY2(requestLine.contains("update.invalid"), requestLine.constData());
+        }
+        if (oldUrl.isEmpty())
+            qunsetenv("TOMATO_UPDATE_API_URL");
+        else
+            qputenv("TOMATO_UPDATE_API_URL", oldUrl);
+    }
+
+    void updateManagerResumesDownloadAndVerifiesDigest() {
+        QTemporaryDir data;
+        QVERIFY(data.isValid());
+        QByteArray payload;
+        payload.reserve(256 * 1024);
+        for (int i = 0; i < 256 * 1024; ++i)
+            payload.append(static_cast<char>((i * 31 + 7) & 0xff));
+        const QByteArray digest = "sha256:" + QCryptographicHash::hash(payload, QCryptographicHash::Sha256).toHex();
+
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        const QString assetUrl = QString("http://127.0.0.1:%1/download/package").arg(server.serverPort());
+        const QJsonObject asset{
+            {"name", "TomatoVPN-99.1.2-linux-x64.tar.gz"},
+            {"browser_download_url", assetUrl},
+            {"size", payload.size()},
+            {"digest", QString::fromLatin1(digest)},
+        };
+        const QByteArray apiBody = QJsonDocument(QJsonObject{
+            {"tag_name", "v99.1.2"},
+            {"assets", QJsonArray{asset}},
+        }).toJson(QJsonDocument::Compact);
+
+        bool sawRange = false;
+        int assetRequests = 0;
+        connect(&server, &QTcpServer::newConnection, this, [&] {
+            while (QTcpSocket *socket = server.nextPendingConnection()) {
+                auto buffer = std::make_shared<QByteArray>();
+                auto handled = std::make_shared<bool>(false);
+                connect(socket, &QTcpSocket::readyRead, this,
+                        [socket, buffer, handled, &assetRequests, &sawRange, apiBody, payload] {
+                    buffer->append(socket->readAll());
+                    if (!buffer->contains("\r\n\r\n") || *handled)
+                        return;
+                    *handled = true;
+                    const QByteArray request = *buffer;
+                    const QByteArray firstLine = request.split('\n').value(0);
+                    if (firstLine.contains("/download/package")) {
+                        ++assetRequests;
+                        if (assetRequests == 1) {
+                            // Send part of the package and drop the connection.
+                            const QByteArray head = "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n"
+                                                    "Content-Length: " + QByteArray::number(payload.size())
+                                                    + "\r\nConnection: close\r\n\r\n";
+                            socket->write(head + payload.left(60000));
+                            socket->flush();
+                            socket->disconnectFromHost();
+                            return;
+                        }
+                        qint64 start = 0;
+                        const int rangeAt = request.indexOf("Range: bytes=", 0);
+                        if (rangeAt >= 0) {
+                            sawRange = true;
+                            const int valueAt = rangeAt + 13;
+                            const int dash = request.indexOf('-', valueAt);
+                            if (dash > valueAt)
+                                start = request.mid(valueAt, dash - valueAt).toLongLong();
+                        }
+                        const QByteArray remainder = payload.mid(start);
+                        QByteArray head;
+                        if (start > 0) {
+                            head = "HTTP/1.1 206 Partial Content\r\n"
+                                   "Content-Type: application/octet-stream\r\n"
+                                   "Content-Range: bytes " + QByteArray::number(start) + "-"
+                                   + QByteArray::number(payload.size() - 1) + "/"
+                                   + QByteArray::number(payload.size())
+                                   + "\r\nContent-Length: " + QByteArray::number(remainder.size())
+                                   + "\r\nConnection: close\r\n\r\n";
+                        } else {
+                            head = "HTTP/1.1 200 OK\r\n"
+                                   "Content-Type: application/octet-stream\r\n"
+                                   "Content-Length: " + QByteArray::number(remainder.size())
+                                   + "\r\nConnection: close\r\n\r\n";
+                        }
+                        socket->write(head + remainder);
+                        socket->flush();
+                        socket->disconnectFromHost();
+                        return;
+                    }
+                    const QByteArray response = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                                                "Content-Length: " + QByteArray::number(apiBody.size())
+                                                + "\r\nConnection: close\r\n\r\n" + apiBody;
+                    socket->write(response);
+                    socket->flush();
+                    socket->disconnectFromHost();
+                });
+                connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+            }
+        });
+
+        const QByteArray oldUrl = qgetenv("TOMATO_UPDATE_API_URL");
+        qputenv("TOMATO_UPDATE_API_URL",
+                QString("http://127.0.0.1:%1/releases/latest").arg(server.serverPort()).toUtf8());
+        UpdateManager updates;
+        updates.setDownloadDirectory(data.path());
+        updates.checkForUpdates();
+        QTRY_COMPARE_WITH_TIMEOUT(updates.status(), QString("error"), 5000);
+        const QString partPath = data.filePath("TomatoVPN-99.1.2-linux-x64.tar.gz.part");
+        QVERIFY(QFileInfo::exists(partPath));
+        const qint64 partial = QFileInfo(partPath).size();
+        QVERIFY2(partial > 0 && partial < payload.size(), qPrintable(QString::number(partial)));
+
+        updates.checkForUpdates();
+        QTRY_COMPARE_WITH_TIMEOUT(updates.status(), QString("ready"), 5000);
+        QVERIFY(updates.error().isEmpty());
+        QVERIFY(sawRange);
+        QCOMPARE(updates.progress(), 100);
+        const QString downloadedPath = data.filePath("TomatoVPN-99.1.2-linux-x64.tar.gz");
+        QVERIFY(!QFileInfo::exists(partPath));
+        QCOMPARE(contents(downloadedPath), payload);
         if (oldUrl.isEmpty())
             qunsetenv("TOMATO_UPDATE_API_URL");
         else

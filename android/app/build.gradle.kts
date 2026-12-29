@@ -34,8 +34,8 @@ android {
         applicationId = "io.zoneblade.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.2.0"
+        versionCode = 208
+        versionName = "0.2.8"
     }
 
     signingConfigs {

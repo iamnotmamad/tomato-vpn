@@ -179,6 +179,8 @@ ApplicationWindow {
     Component.onCompleted: backend.bootstrap()
 
     function openHumanCheck() {
+        if (accountDialog.opened)
+            accountDialog.close()
         if (backend.nativeHumanCheck)
             backend.startHumanCheck()
         else
@@ -1524,7 +1526,8 @@ ApplicationWindow {
                                         }
                                         onClicked: {
                                             backend.copyText(qsTr("HTTP %1 · SOCKS5 %2")
-                                                             .arg(win.httpProxyAddress, win.socksProxyAddress))
+                                                             .arg(win.httpProxyAddress)
+                                                             .arg(win.socksProxyAddress))
                                             win.proxyCopied = true
                                             copyResetTimer.restart()
                                         }
@@ -2197,6 +2200,10 @@ ApplicationWindow {
 
                 RowLayout {
                     Layout.fillWidth: true
+                    // Keep the close button clear of the ScrollView's overlay
+                    // scrollbar so the whole button receives clicks.
+                    Layout.leftMargin: win.rightToLeft ? 20 : 0
+                    Layout.rightMargin: win.rightToLeft ? 0 : 20
                     spacing: 10
                     Rectangle {
                         width: 38
@@ -2735,7 +2742,7 @@ ApplicationWindow {
 
                     Label {
                         visible: backend.connected && backend.localProxyAddress.length > 0 && backend.localSocksAddress.length > 0
-                        text: qsTr("Listening on HTTP %1 and SOCKS5 %2").arg(backend.localProxyAddress, backend.localSocksAddress)
+                        text: qsTr("Listening on HTTP %1 and SOCKS5 %2").arg(backend.localProxyAddress).arg(backend.localSocksAddress)
                         font.pixelSize: 11
                         color: win.mutedColor
                     }

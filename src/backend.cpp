@@ -195,6 +195,7 @@ void Backend::loadSettings() {
     m_configuredSingBox = settings.value("singBoxPath", QString()).toString();
     m_upstreamProxy = settings.value("upstreamProxy", QString()).toString().trimmed();
     m_api.setUpstreamProxy(m_upstreamProxy);
+    m_updates.setUpstreamProxy(m_upstreamProxy);
     m_autoConnect = settings.value("autoConnect", false).toBool();
     m_blockQuic = settings.value("blockQuic", false).toBool();
     m_blockIpv6 = settings.value("blockIpv6", false).toBool();
@@ -404,6 +405,7 @@ void Backend::setUpstreamProxy(const QString &url) {
         return;
     m_upstreamProxy = cleaned;
     m_api.setUpstreamProxy(m_upstreamProxy);
+    m_updates.setUpstreamProxy(m_upstreamProxy);
     const zb::UpstreamProxy parsed = zb::parseUpstreamProxy(cleaned);
     // Never reload an invalid chain: if sing-box is currently running with a
     // working config, keep it until the user fixes the URL.
