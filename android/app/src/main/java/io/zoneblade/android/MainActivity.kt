@@ -597,19 +597,13 @@ class MainActivity : Activity() {
             store.perAppMode = PER_APP_OFF; reloadVpnIfRunning(); recreate()
         }, LinearLayout.LayoutParams(0, dp(42), 1f))
         modeRow.addView(modeChip(t("mode_selected_apps"), store.perAppMode == PER_APP_ONLY) {
-            Thread {
-                val apps = loadLaunchableApps()
-                main.post {
-                    if (isFinishing || isDestroyed) return@post
-                    showPerAppPickerDialog(apps, store.perAppPackages) { updated ->
+            showPerAppPickerDialog(cachedApps ?: emptyList(), store.perAppPackages) { updated ->
                         if (updated.isNotEmpty()) {
                             store.perAppPackages = updated
                             store.perAppMode = PER_APP_ONLY
                             reloadVpnIfRunning(); recreate()
                         }
                     }
-                }
-            }.start()
         }, LinearLayout.LayoutParams(0, dp(42), 1f))
         modeRow.addView(modeChip(t("mode_proxy"), false) { selectTab(1) },
             LinearLayout.LayoutParams(0, dp(42), 1f))
@@ -2147,20 +2141,9 @@ class MainActivity : Activity() {
         initialSelected: Set<String>,
         onDone: (Set<String>) -> Unit,
     ) {
-        if (apps.isEmpty()) {
-            val dialog = AlertDialog.Builder(this)
-                .setTitle(t("per_app_picker_title"))
-                .setMessage(t("per_app_no_apps"))
-                .setPositiveButton(t("ok"), null)
-                .create()
-            dialog.show()
-            styleDialog(dialog)
-            return
-        }
-        val known = apps.mapTo(HashSet()) { it.packageName }
-        val selected = LinkedHashSet<String>().apply {
-            addAll(initialSelected.filter { it in known })
-        }
+        // Open instantly; the app list streams in asynchronously below.
+        var allApps: List<AppEntry> = apps
+        val selected = LinkedHashSet<String>().apply { addAll(initialSelected) }
 
         val container = LinearLayout(this)
         container.orientation = LinearLayout.VERTICAL
@@ -2190,7 +2173,12 @@ class MainActivity : Activity() {
             ).apply { topMargin = dp(8) },
         )
 
-        var filtered: List<AppEntry> = apps
+        val loadingText = textView(t("per_app_loading"), 12f, MUTED)
+        loadingText.gravity = Gravity.CENTER
+        loadingText.setPadding(0, dp(14), 0, dp(4))
+        loadingText.visibility = if (allApps.isEmpty()) View.VISIBLE else View.GONE
+        container.addView(loadingText)
+        var filtered: List<AppEntry> = allApps
         val adapter = object : BaseAdapter() {
             override fun getCount(): Int = filtered.size
             override fun getItem(position: Int): Any = filtered[position]
@@ -2268,7 +2256,7 @@ class MainActivity : Activity() {
 
         fun applyFilter(query: String) {
             val q = query.trim().lowercase(Locale.ROOT)
-            filtered = if (q.isEmpty()) apps else apps.filter {
+            filtered = if (q.isEmpty()) allApps else allApps.filter {
                 it.label.lowercase(Locale.ROOT).contains(q) ||
                     it.packageName.lowercase(Locale.ROOT).contains(q)
             }
@@ -2302,6 +2290,18 @@ class MainActivity : Activity() {
         }
         dialog.show()
         styleDialog(dialog)
+        if (allApps.isEmpty()) {
+            Thread {
+                val loaded = loadLaunchableApps()
+                main.post {
+                    if (isFinishing || isDestroyed || !dialog.isShowing) return@post
+                    allApps = loaded
+                    loadingText.visibility = View.GONE
+                    if (loaded.isEmpty()) loadingText.apply { text = t("per_app_no_apps"); visibility = View.VISIBLE }
+                    applyFilter(search.text?.toString().orEmpty())
+                }
+            }.start()
+        }
     }
 
     private fun buildSettingsContent(onDone: () -> Unit): View {
@@ -2546,19 +2546,9 @@ class MainActivity : Activity() {
         updatePerAppStatus()
         chooseApps.setOnClickListener {
             val snapshot = draftPerAppPackages
-            try {
-                Thread {
-                    val apps = loadLaunchableApps()
-                    main.post {
-                        if (isFinishing || isDestroyed) return@post
-                        showPerAppPickerDialog(apps, snapshot) { updated ->
-                            draftPerAppPackages = updated
-                            updatePerAppStatus()
-                        }
-                    }
-                }.start()
-            } catch (t: Throwable) {
-                Toast.makeText(this, t.message ?: t("err_generic"), Toast.LENGTH_SHORT).show()
+            showPerAppPickerDialog(cachedApps ?: emptyList(), snapshot) { updated ->
+                draftPerAppPackages = updated
+                updatePerAppStatus()
             }
         }
 
