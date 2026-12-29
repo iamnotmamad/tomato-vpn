@@ -307,27 +307,40 @@ jobs:
       - name: Verify and stage APK
         run: |
           set -euo pipefail
-          apk="android/app/build/outputs/apk/release/app-release.apk"
-          test -s "$apk"
+          apk_arm="android/app/build/outputs/apk/release/app-arm64-v8a-release.apk"
+          apk_x86="android/app/build/outputs/apk/release/app-x86_64-release.apk"
+          test -s "$apk_arm"
+          test -s "$apk_x86"
           apksigner="$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name apksigner -type f | sort -V | tail -n1)"
           test -x "$apksigner"
-          "$apksigner" verify --verbose "$apk"
-          python3 - "$apk" <<'PY'
+          "$apksigner" verify --verbose "$apk_arm"
+          "$apksigner" verify --verbose "$apk_x86"
+          python3 - "$apk_arm" "lib/arm64-v8a/libbox.so" <<'PY'
           import sys, zipfile
           with zipfile.ZipFile(sys.argv[1]) as zf:
               names = set(zf.namelist())
-          for required in ("lib/arm64-v8a/libbox.so", "lib/x86_64/libbox.so"):
-              if required not in names:
+          required = sys.argv[2]
+            if required not in names:
                   raise SystemExit(f"missing {required} in {sys.argv[1]}")
           print(f"verified {len(names)} entries in {sys.argv[1]}")
           PY
+          python3 - "$apk_x86" "lib/x86_64/libbox.so" <<'PY'
+          import sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as zf:
+            names = set(zf.namelist())
+            required = sys.argv[2]
+            if required not in names:
+              raise SystemExit(f"missing {required} in {sys.argv[1]}")
+            print(f"verified {len(names)} entries in {sys.argv[1]}")
+          PY
           mkdir -p dist
-          cp "$apk" "dist/TomatoVPN-${{ needs.version.outputs.version }}-android.apk"
+          cp "$apk_arm" "dist/TomatoVPN-${{ needs.version.outputs.version }}-android-arm64.apk"
+          cp "$apk_x86" "dist/TomatoVPN-${{ needs.version.outputs.version }}-android-x86_64.apk"
 
       - uses: actions/upload-artifact@v4
         with:
           name: android-apk
-          path: dist/TomatoVPN-*-android.apk
+          path: dist/TomatoVPN-*-android-*.apk
           if-no-files-found: error
 
   release-assets:
