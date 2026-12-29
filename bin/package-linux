@@ -1,0 +1,238 @@
+#!/usr/bin/env bash
+# Build and package ZoneBlade for Linux x64.
+#
+# Produces:
+#   dist/ZoneBlade-<version>-linux-x64.tar.gz   self-contained folder (AppRun,
+#                                                Qt runtime, sing-box, libcronet)
+#   dist/ZoneBlade-<version>-linux-x64.AppImage portable single-file bundle
+#
+# Environment:
+#   ZONEBLADE_VERSION          override version read from CMakeLists.txt
+#   ZONEBLADE_DIST_DIR         output directory (default <repo>/dist)
+#   ZONEBLADE_SKIP_BUILD=1     use an existing Release build instead of rebuilding
+#   ZONEBLADE_BUILD_DIR        build directory (default <repo>/build/linux-release)
+#   ZONEBLADE_BINARY           explicit path to an existing zoneblade binary
+#   ZONEBLADE_SINGBOX_DIR      folder with sing-box, libcronet.so, LICENSE
+#                              (default: download sing-box 1.14.12)
+#   ZONEBLADE_SINGBOX_VERSION  sing-box version to download (default 1.14.12)
+#   ZONEBLADE_TOOLS_DIR        cache for linuxdeploy (default <repo>/build/tools)
+#   LINUXDEPLOY                path to an existing linuxdeploy binary
+#   LINUXDEPLOY_QT_PLUGIN      path to an existing linuxdeploy-plugin-qt binary
+#   QMAKE                      qmake binary used by linuxdeploy-plugin-qt
+#   ZONEBLADE_SKIP_APPIMAGE=1  build only the portable tarball
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+dist="${ZONEBLADE_DIST_DIR:-$root/dist}"
+version="${ZONEBLADE_VERSION:-$(sed -nE 's/^project\(zoneblade VERSION ([^ ]+).*/\1/p' "$root/CMakeLists.txt" | head -n1)}"
+if [ -z "$version" ]; then
+  echo "error: could not determine the ZoneBlade version from CMakeLists.txt" >&2
+  exit 1
+fi
+
+build_dir="${ZONEBLADE_BUILD_DIR:-$root/build/linux-release}"
+skip_build="${ZONEBLADE_SKIP_BUILD:-0}"
+if [ "$skip_build" != 1 ]; then
+  cmake -S "$root" -B "$build_dir" \
+    -DCMAKE_BUILD_TYPE=Release -DZONEBLADE_BUILD_TESTS=OFF
+  cmake --build "$build_dir" --parallel "$(nproc)"
+fi
+
+binary="${ZONEBLADE_BINARY:-$build_dir/zoneblade}"
+if [ ! -x "$binary" ]; then
+  if [ -x "$root/build/zoneblade" ]; then
+    binary="$root/build/zoneblade"
+  else
+    echo "error: $binary was not found; run bin/build or unset ZONEBLADE_SKIP_BUILD." >&2
+    exit 1
+  fi
+fi
+
+install_build="$build_dir"
+if [ ! -f "$install_build/cmake_install.cmake" ]; then
+  if [ -f "$root/build/cmake_install.cmake" ]; then
+    install_build="$root/build"
+  else
+    echo "error: $install_build is not a configured build directory." >&2
+    exit 1
+  fi
+fi
+
+# sing-box runtime.
+sb_dir="${ZONEBLADE_SINGBOX_DIR:-}"
+if [ -z "$sb_dir" ]; then
+  sb_version="${ZONEBLADE_SINGBOX_VERSION:-1.14.12}"
+  sb_dir="$root/build/cache/sing-box-$sb_version-linux-amd64"
+  if [ ! -x "$sb_dir/sing-box" ]; then
+    mkdir -p "$root/build/cache"
+    archive="$root/build/cache/sing-box-$sb_version-linux-amd64.tar.gz"
+    url="https://github.com/SagerNet/sing-box/releases/download/v$sb_version/sing-box-$sb_version-linux-amd64.tar.gz"
+    echo "Downloading sing-box $sb_version for Linux..."
+    curl -fL --retry 3 -o "$archive" "$url"
+    tar -C "$root/build/cache" -xzf "$archive"
+  fi
+fi
+for file in sing-box libcronet.so LICENSE; do
+  if [ ! -f "$sb_dir/$file" ]; then
+    echo "error: $sb_dir/$file was not found." >&2
+    exit 1
+  fi
+done
+
+# linuxdeploy and its Qt plugin.
+tools_dir="${ZONEBLADE_TOOLS_DIR:-$root/build/tools}"
+mkdir -p "$tools_dir"
+ld_bin="${LINUXDEPLOY:-$tools_dir/linuxdeploy}"
+qt_plugin="${LINUXDEPLOY_QT_PLUGIN:-$tools_dir/linuxdeploy-plugin-qt}"
+if [ ! -x "$ld_bin" ]; then
+  echo "Downloading linuxdeploy..."
+  curl -fL --retry 3 -o "$tools_dir/linuxdeploy" \
+    "https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage"
+  chmod +x "$tools_dir/linuxdeploy"
+  ld_bin="$tools_dir/linuxdeploy"
+fi
+if [ ! -x "$qt_plugin" ]; then
+  echo "Downloading linuxdeploy-plugin-qt..."
+  curl -fL --retry 3 -o "$tools_dir/linuxdeploy-plugin-qt" \
+    "https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-x86_64.AppImage"
+  chmod +x "$tools_dir/linuxdeploy-plugin-qt"
+  qt_plugin="$tools_dir/linuxdeploy-plugin-qt"
+fi
+if [ "$ld_bin" != "$tools_dir/linuxdeploy" ]; then
+  ln -sf "$ld_bin" "$tools_dir/linuxdeploy"
+fi
+if [ "$qt_plugin" != "$tools_dir/linuxdeploy-plugin-qt" ]; then
+  ln -sf "$qt_plugin" "$tools_dir/linuxdeploy-plugin-qt"
+fi
+
+qmake="${QMAKE:-}"
+if [ -z "$qmake" ]; then
+  for candidate in \
+    "${QT_ROOT_DIR:+$QT_ROOT_DIR/bin/qmake6}" \
+    "${QT_ROOT_DIR:+$QT_ROOT_DIR/bin/qmake}" \
+    "$(command -v qmake6 || true)" \
+    "$(command -v qmake || true)"; do
+    if [ -n "$candidate" ] && [ -x "$candidate" ]; then
+      qmake="$candidate"
+      break
+    fi
+  done
+fi
+if [ -z "$qmake" ]; then
+  echo "error: qmake6/qmake was not found; set QMAKE." >&2
+  exit 1
+fi
+
+# Optional Qt plugins (SQL drivers, geolocation) pull in system libraries that
+# are commonly absent (Firebird, ODBC, SerialPort). linuxdeploy only needs to
+# resolve their dependencies while copying plugins; the app does not use them.
+# Resolve any missing dependency with a throwaway shared object, then remove
+# the optional plugin directories and stubs after deployment.
+stub_dir="$(mktemp -d "${TMPDIR:-/tmp}/zoneblade-stubs.XXXXXX")"
+trap 'rm -rf "$stub_dir"' EXIT
+stub_names=()
+qt_plugins="$("$qmake" -query QT_INSTALL_PLUGINS 2>/dev/null || true)"
+if [ -n "$qt_plugins" ] && [ -d "$qt_plugins" ] && command -v gcc >/dev/null 2>&1; then
+  missing="$(for plugin_dir in sqldrivers position; do
+      if [ -d "$qt_plugins/$plugin_dir" ]; then
+        find "$qt_plugins/$plugin_dir" -maxdepth 1 -type f -name '*.so' -print0 |
+          xargs -0 -r ldd 2>/dev/null || true
+      fi
+    done | awk '/not found/ {print $1}' | sort -u)"
+  for lib in $missing; do
+    case "$lib" in
+      *.so*) ;;
+      *) continue ;;
+    esac
+    printf 'int zb_packaging_stub;\n' > "$stub_dir/stub.c"
+    gcc -shared -fPIC -Wl,-soname,"$lib" -o "$stub_dir/$lib" "$stub_dir/stub.c"
+    stub_names+=("$lib")
+  done
+fi
+stub_ld_path=""
+if [ "${#stub_names[@]}" -gt 0 ]; then
+  stub_ld_path="$stub_dir:"
+fi
+
+stage_root="$root/build/linux-package"
+name="ZoneBlade-$version-linux-x64"
+appdir="$stage_root/$name"
+rm -rf "$appdir"
+mkdir -p "$appdir"
+
+cmake --install "$install_build" --prefix "$appdir/usr" >/dev/null
+install -Dm644 "$root/README.md" "$appdir/usr/share/doc/zoneblade/README.md"
+install -Dm644 "$sb_dir/LICENSE" "$appdir/usr/share/licenses/sing-box/LICENSE"
+install -Dm755 "$sb_dir/sing-box" "$appdir/usr/bin/sing-box"
+install -Dm644 "$sb_dir/libcronet.so" "$appdir/usr/lib/libcronet.so"
+ln -sf ../lib/libcronet.so "$appdir/usr/bin/libcronet.so"
+chmod +x "$root/packaging/linux/AppRun"
+
+run_linuxdeploy() {
+  env \
+    APPIMAGE_EXTRACT_AND_RUN=1 \
+    NO_STRIP=1 \
+    EXTRA_PLATFORM_PLUGINS="libqxcb.so;libqoffscreen.so" \
+    PATH="$tools_dir:$PATH" \
+    QMAKE="$qmake" \
+    QML_SOURCES_PATHS="$root/src" \
+    LD_LIBRARY_PATH="${stub_ld_path}${LD_LIBRARY_PATH:-}" \
+    "$tools_dir/linuxdeploy" "$@"
+}
+
+echo "Deploying Qt runtime with linuxdeploy..."
+if ! (cd "$stage_root" && run_linuxdeploy \
+      --appdir "$appdir" \
+      --desktop-file "$root/share/zoneblade.desktop" \
+      --icon-file "$root/share/zoneblade.svg" \
+      --custom-apprun "$root/packaging/linux/AppRun" \
+      --plugin qt) >"$stage_root/linuxdeploy.log" 2>&1; then
+  tail -80 "$stage_root/linuxdeploy.log" >&2
+  echo "error: linuxdeploy failed." >&2
+  exit 1
+fi
+
+# Drop optional plugin directories and the temporary dependency stubs.
+rm -rf "$appdir/usr/plugins/sqldrivers" "$appdir/usr/plugins/position"
+if [ "${#stub_names[@]}" -gt 0 ]; then
+  for lib in "${stub_names[@]}"; do
+    if [ -n "$lib" ]; then
+      rm -f "$appdir/usr/lib/$lib" "$appdir/usr/lib/$lib".*
+    fi
+  done
+fi
+# Convenience entry point in the portable tarball; AppImage runs AppRun directly.
+ln -sfn AppRun "$appdir/zoneblade"
+
+mkdir -p "$dist"
+tarball="$dist/$name.tar.gz"
+rm -f "$tarball"
+tar -C "$stage_root" -czf "$tarball" "$name"
+echo "Packaged $tarball"
+if command -v sha256sum >/dev/null 2>&1; then
+  sha256sum "$tarball"
+fi
+
+if [ "${ZONEBLADE_SKIP_APPIMAGE:-0}" != 1 ]; then
+  echo "Building AppImage..."
+  rm -f "$stage_root"/*.AppImage
+  if ! (cd "$stage_root" && run_linuxdeploy \
+        --appdir "$appdir" \
+        --output appimage) >"$stage_root/appimage.log" 2>&1; then
+    tail -80 "$stage_root/appimage.log" >&2
+    echo "error: AppImage creation failed." >&2
+    exit 1
+  fi
+  produced="$(find "$stage_root" -maxdepth 1 -type f -name '*.AppImage' | head -n1)"
+  if [ -z "$produced" ]; then
+    echo "error: linuxdeploy did not produce an AppImage." >&2
+    exit 1
+  fi
+  appimage="$dist/$name.AppImage"
+  mv -f "$produced" "$appimage"
+  chmod +x "$appimage"
+  echo "Packaged $appimage"
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$appimage"
+  fi
+fi

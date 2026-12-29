@@ -1,0 +1,12 @@
+/build/
+/android/.gradle/
+/android/.kotlin/
+/android/build/
+/android/app/build/
+/android/local.properties
+/android/keystore.properties
+/android/keystore/
+/android/app/release/
+/dist/
+*.jks
+*.keystore

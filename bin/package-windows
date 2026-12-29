@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+# Package a deployed Windows build into dist/ZoneBlade-<version>-windows-x64.zip
+# with the Qt runtime, sing-box.exe, libcronet.dll and licenses bundled.
+#
+# Environment:
+#   ZONEBLADE_WIN_BUNDLE_DIR  deployed folder containing zoneblade.exe and the
+#                             Qt runtime (default: build/windows/dist if present,
+#                             otherwise the legacy "build/windows/zone blade")
+#   ZONEBLADE_SINGBOX_DIR     folder containing sing-box.exe, libcronet.dll and
+#                             LICENSE (default: downloads sing-box 1.14.12)
+#   ZONEBLADE_SINGBOX_VERSION sing-box version to download (default 1.14.12)
+#   ZONEBLADE_VERSION         override the version read from CMakeLists.txt
+#   ZONEBLADE_DIST_DIR        output directory (default <repo>/dist)
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+dist="${ZONEBLADE_DIST_DIR:-$root/dist}"
+py=""
+for candidate in python3 python; do
+  if command -v "$candidate" >/dev/null 2>&1 && "$candidate" -c 'import sys' >/dev/null 2>&1; then
+    py="$candidate"
+    break
+  fi
+done
+if [ -z "$py" ]; then
+  echo "error: python3 (or python) is required to create the zip archive." >&2
+  exit 1
+fi
+version="${ZONEBLADE_VERSION:-$(sed -nE 's/^project\(zoneblade VERSION ([^ ]+).*/\1/p' "$root/CMakeLists.txt" | head -n1)}"
+if [ -z "$version" ]; then
+  echo "error: could not determine the ZoneBlade version from CMakeLists.txt" >&2
+  exit 1
+fi
+
+bundle="${ZONEBLADE_WIN_BUNDLE_DIR:-}"
+if [ -z "$bundle" ]; then
+  if [ -f "$root/build/windows/dist/zoneblade.exe" ]; then
+    bundle="$root/build/windows/dist"
+  elif [ -f "$root/build/windows/zone blade/zoneblade.exe" ]; then
+    bundle="$root/build/windows/zone blade"
+  else
+    echo "error: no deployed Windows build found; run bin/build-windows first or set ZONEBLADE_WIN_BUNDLE_DIR." >&2
+    exit 1
+  fi
+fi
+if [ ! -f "$bundle/zoneblade.exe" ]; then
+  echo "error: $bundle/zoneblade.exe was not found." >&2
+  exit 1
+fi
+
+sb_dir="${ZONEBLADE_SINGBOX_DIR:-}"
+if [ -z "$sb_dir" ]; then
+  sb_version="${ZONEBLADE_SINGBOX_VERSION:-1.14.12}"
+  cache="$root/build/cache"
+  sb_dir="$cache/sing-box-$sb_version-windows-amd64"
+  if [ ! -f "$sb_dir/sing-box.exe" ]; then
+    mkdir -p "$cache"
+    archive="$cache/sing-box-$sb_version-windows-amd64.zip"
+    url="https://github.com/SagerNet/sing-box/releases/download/v$sb_version/sing-box-$sb_version-windows-amd64.zip"
+    echo "Downloading sing-box $sb_version for Windows..."
+    curl -fL --retry 3 -o "$archive" "$url"
+    "$py" - "$archive" "$cache" <<'PY'
+import sys, zipfile
+archive, dest = sys.argv[1], sys.argv[2]
+with zipfile.ZipFile(archive) as zf:
+    zf.extractall(dest)
+PY
+  fi
+fi
+for file in sing-box.exe libcronet.dll LICENSE; do
+  if [ ! -f "$sb_dir/$file" ]; then
+    echo "error: $sb_dir/$file was not found." >&2
+    exit 1
+  fi
+done
+
+name="ZoneBlade-$version-windows-x64"
+stage_root="$root/build/package"
+rm -rf "$stage_root/$name"
+mkdir -p "$stage_root/$name"
+cp -a "$bundle"/. "$stage_root/$name"/
+cp -f "$sb_dir/sing-box.exe" "$stage_root/$name/sing-box.exe"
+cp -f "$sb_dir/libcronet.dll" "$stage_root/$name/libcronet.dll"
+cp -f "$sb_dir/LICENSE" "$stage_root/$name/LICENSE-sing-box.txt"
+cp -f "$root/LICENSE" "$stage_root/$name/LICENSE"
+cp -f "$root/README.md" "$stage_root/$name/README.md"
+
+mkdir -p "$dist"
+zip_path="$dist/$name.zip"
+rm -f "$zip_path"
+"$py" - "$stage_root" "$name" "$zip_path" <<'PY'
+import os, sys, zipfile
+parent, name, out = sys.argv[1], sys.argv[2], sys.argv[3]
+root = os.path.join(parent, name)
+with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames.sort()
+        filenames.sort()
+        for filename in filenames:
+            full = os.path.join(dirpath, filename)
+            rel = os.path.relpath(full, parent).replace(os.sep, "/")
+            zf.write(full, rel)
+PY
+echo "Packaged $zip_path"
+sha256sum "$zip_path" 2>/dev/null || true

@@ -1,0 +1,333 @@
+# ZoneBlade
+
+An unofficial ZoneBlade client for desktop (Linux, macOS, Windows) and Android.
+
+ZoneBlade is an HTTPS forward proxy, not a WireGuard/OpenVPN/WireShark-style VPN: the app
+authenticates to `https://api.zoneblade.com`, gets a device session, and sends traffic through
+`<country>.free.zoneblade.com:443` (or `.gw.zoneblade.com` on a premium plan) using TLS + HTTP
+`CONNECT` with Basic auth (`<accessToken>:country-<CC>`). Both apps put a real data plane behind
+that:
+
+- **Desktop** drives the `sing-box` binary (1.12 or newer) in proxy, system-proxy or full-TUN mode and can chain it through an upstream VPN/proxy.
+- **Android** embeds `libbox` (sing-box 1.14.10) and runs it inside a `VpnService` TUN with the same exit list and VPN features.
+
+Neither app requires a Chrome/Chromium profile, browser storage or a linked account, and neither
+displays or enforces a usage limit.
+
+## Downloads
+
+Prebuilt binaries are published on the [Releases](https://github.com/iamnotmamad/zoneblade/releases)
+page. The current release is **v0.2.0**:
+
+| Platform | Asset | Notes |
+| --- | --- | --- |
+| Linux x64 (portable folder) | `ZoneBlade-0.2.0-linux-x64.tar.gz` | Bundles the Qt 6 runtime (including WebEngine), `sing-box` 1.14.12 and `libcronet.so`. |
+| Linux x64 (AppImage) | `ZoneBlade-0.2.0-linux-x64.AppImage` | Single-file portable build of the same bundle. |
+| Windows x64 | `ZoneBlade-0.2.0-windows-x64.zip` | Bundles the Qt 6 runtime, `sing-box.exe` 1.14.12 and `libcronet.dll`. |
+
+Each release also includes `SHA256SUMS`. Verify downloads with `sha256sum -c SHA256SUMS` on
+Linux, or compare `Get-FileHash <file> -Algorithm SHA256` on Windows with the matching line.
+
+### Linux
+
+```bash
+# Portable folder
+tar -xzf ZoneBlade-0.2.0-linux-x64.tar.gz
+./ZoneBlade-0.2.0-linux-x64/AppRun
+
+# AppImage
+chmod +x ZoneBlade-0.2.0-linux-x64.AppImage
+./ZoneBlade-0.2.0-linux-x64.AppImage
+```
+
+The bundle is built on Ubuntu 22.04, so it needs glibc 2.35 or newer. `sing-box` and
+`libcronet.so` are found automatically next to the app. System proxy and Proxy server modes need
+no elevation; Full VPN (TUN) mode asks for authentication through `pkexec` (polkit). If FUSE is
+unavailable, run the AppImage with
+`./ZoneBlade-0.2.0-linux-x64.AppImage --appimage-extract-and-run`.
+
+### Windows
+
+1. Extract `ZoneBlade-0.2.0-windows-x64.zip`.
+2. Run `zoneblade.exe` from the extracted folder, keeping all DLLs, `sing-box.exe` and
+   `libcronet.dll` beside it.
+3. The embedded human check uses the system WebView2 runtime, which ships with Windows 11 and
+   current Windows 10; if it is missing, install the Microsoft Edge WebView2 Runtime. Full VPN
+   (TUN) mode triggers a UAC prompt.
+
+## Repository layout
+
+```
+src/, share/, tests/     Desktop app (Qt 6 / QML / C++17), CMake
+bin/build, bin/test      Desktop Linux/macOS build + test helpers
+bin/package-linux        Portable Linux tar.gz + AppImage packager
+bin/build-windows        Windows build (native MSVC/MinGW or Linux MinGW cross)
+bin/package-windows      Windows zip packager with sing-box + libcronet
+packaging/linux/         Linux AppRun and packaging support
+packaging/windows/       Windows icon, resource, cross toolchain, build notes
+.github/workflows/       CI (Linux tests, Windows build) + GitHub Release workflow
+android/                 Android app (Kotlin, Gradle, VpnService + libbox)
+```
+
+## Desktop
+
+### Requirements
+
+- CMake 3.21+, a C++17 compiler, Qt 6 (Core, Gui, Network, Qml, Quick, QuickControls2; DBus on
+  Linux; Test when building the test suite; WebEngineQuick is optional for the embedded human
+  check)
+- `sing-box` 1.12 or newer (the app looks for it on `PATH`, or set its path in Settings:
+  `/usr/bin/sing-box`, `/usr/local/bin/sing-box`, `~/.local/bin/sing-box` and common macOS/Windows
+  locations are checked; `ZONEBLADE_SINGBOX=/path/to/sing-box` overrides it). On Windows, put
+  `sing-box.exe` beside `zoneblade.exe` or set its path in Settings. Release packages already bundle
+  `sing-box` 1.14.12 with its `libcronet` runtime, and the app checks its own folder and `PATH`
+  first.
+- Linux/macOS: `pkexec` for Full VPN (TUN) mode; Windows: UAC prompt
+
+```bash
+./bin/build
+./bin/test          # builds, then runs the Qt test suite offscreen
+ZONEBLADE_SINGBOX=/path/to/sing-box ./build/zoneblade
+
+# Windows: run from Git Bash/MSYS2 on Windows, or cross-compile from Linux
+bin/build-windows
+```
+
+Windows build details (MSVC/MinGW requirements, Qt kit layout, cross-compilation and CI artifact)
+are in [`packaging/windows/README.md`](packaging/windows/README.md). The GitHub Actions
+`Windows` workflow builds the app with Qt 6.8.3 and uploads the deployed runnable folder as the
+`zoneblade-windows-x64` artifact. The `Release` workflow packages the full Windows zip with
+`sing-box.exe` and `libcronet.dll` (see [Packaging and releases](#packaging-and-releases)).
+
+Tests: `ZONEBLADE_SINGBOX=/path/to/sing-box ./bin/test` — without `ZONEBLADE_SINGBOX` the
+engine tests that need a real binary are skipped. The suite covers upstream URL parsing, bypass
+list parsing, 180-country Premium gating, feature configs (including `sing-box check`), live
+config reloads, three connection methods, auto-connect, own-device registration and sign-out,
+discarding of legacy browser-mirrored sessions (never reused), i18n catalogs and the QML UI
+(locations, settings, switches, shortcuts, responsive layout and the device card).
+
+### Connection methods
+
+The main screen and Settings offer three methods:
+
+- **System proxy (default)** — `sing-box` exposes two dedicated loopback listeners: an HTTP
+  proxy on `127.0.0.1:17890` and a SOCKS5 proxy on `127.0.0.1:17891` (both configurable in
+  Settings, and automatically moved to free ports if the configured ones are occupied). The
+  app points the desktop at them: HTTP/HTTPS use the HTTP listener, SOCKS/all_proxy use the
+  SOCKS5 listener, and GSettings, macOS network services and Windows WinINet receive both.
+  On Linux it updates GSettings (GNOME-family apps), the systemd user and D-Bus activation
+  environments (apps and services launched from launchers/terminals) and the Hyprland session
+  environment (keybindings and newly spawned apps), so it works on Hyprland/Omarchy as well as
+  GNOME. Restart apps that were already open to pick up the new environment. On macOS it
+  updates network services, on Windows the WinINet settings. It is cleared on disconnect and on
+  the next launch after a crash. No elevation needed.
+- **Proxy server** — the same HTTP and SOCKS5 listeners without touching OS settings, for apps
+  you configure manually (defaults `http://127.0.0.1:17890` and `socks5h://127.0.0.1:17891`;
+  the main screen shows both active addresses). Apps using HTTP proxy or SOCKS5 with remote DNS
+  (`socks5h://...`, "proxy DNS when using SOCKS5") work everywhere; SOCKS5 with local DNS
+  resolves through the system resolver, which can return fake IPs when another VPN TUN is active
+  at the same time — prefer the HTTP proxy or remote DNS in that case.
+- **System tunnel (full VPN)** — `sing-box` creates a TUN interface and routes all system traffic
+  through ZoneBlade, with private IPs direct and DNS sniffed and hijacked into DoH through the
+  proxy. The gateway (and any upstream proxy host) is resolved through a fixed-IP HTTPS
+  bootstrap (`1.1.1.1`, TLS name `cloudflare-dns.com`, or through the upstream hop when one is
+  configured) so the tunnel never depends on the host resolver or another VPN's fake-IP DNS.
+  Requires elevation: `pkexec` on Linux/macOS, UAC on Windows.
+
+Switching exit country or changing VPN features while connected rewrites the config and reloads
+`sing-box` (SIGHUP on Unix, a root-side config watcher in elevated mode; Windows non-elevated
+restarts the process). On Windows in elevated Full VPN mode, reconnect instead of switching
+country (the UI says so).
+
+### Locations
+
+All **180 ZoneBlade exit locations** are listed in the location picker (featured locations first,
+then alphabetical) with a search box by country name or code. The free
+plan unlocks 5 of them (GB, DE, US, JP, AU, shown as quick cards on the main screen); the other
+175 are marked **Premium** and cannot be selected on a free session. A Premium session can use
+every location through the `.gw.zoneblade.com` gateways. If a saved Premium country becomes
+unavailable after a downgrade to Free, the app falls back to GB.
+
+### VPN features
+
+Every feature below is written into the generated `sing-box` config (validated with
+`sing-box check` in the test suite) and applies live while connected:
+
+- **Upstream VPN (VPN chaining)** — chain ZoneBlade through an existing SOCKS5/HTTP/HTTPS proxy
+  or VPN client such as Tor, a corporate proxy, or another sing-box/OpenVPN/WireGuard client that
+  exposes a local proxy. Accepts `socks5://`, `socks5h://`, `socks://`, `http://` and `https://`
+  URLs with optional `user:password@` and a port (IPv6 literals in brackets). A bare
+  `host:port` defaults to `socks5://`. A built-in **Tor (9050)** preset fills
+  `socks5://127.0.0.1:9050`. In sing-box the ZoneBlade outbound gets `detour: "upstream"` and a
+  real `socks`/`http` hop outbound is added (with TLS for `https` and credentials when present);
+  credentials are never echoed back in the status line or summary. Invalid URLs are rejected in
+  Settings and block connecting until fixed, and editing to an invalid value never reloads a
+  working connection.
+- **Block QUIC (UDP 443)** — a route rule rejects QUIC so browsers/apps fall back to TCP over
+  the tunnel.
+- **Block IPv6** — rejects `::/0` and, in TUN mode, sets `dns.strategy: "ipv4_only"`.
+- **Split tunneling bypass list** — comma/space/newline separated domains (`example.com`,
+  `*.local`), IPs and CIDR ranges (`192.168.0.0/16`, `2001:db8::/32`). Matching traffic uses a
+  `direct` outbound and skips ZoneBlade; invalid entries are listed in the status text and
+  ignored.
+- **VPN DNS** — choose the DoH resolver used in TUN mode: Cloudflare (`1.1.1.1`), Google
+  (`8.8.8.8`), Quad9 (`9.9.9.9`) or AdGuard (`94.140.14.14`), always queried through the
+  ZoneBlade outbound. In TUN mode gateway and upstream hostnames are bootstrapped with a
+  separate fixed-IP DoH query (`1.1.1.1` / `cloudflare-dns.com`), directly or through the
+  configured upstream hop.
+- **Auto-connect on launch** — connects immediately at startup when a valid session exists.
+
+### Main window
+
+The desktop overview is a dark navy dashboard matching the Arman VPN layout: a left sidebar with
+the logo, **Overview / Servers / Accounts / Settings / Logs / About**, and a live current-speed
+and total-traffic sparkline at the bottom; a large rounded-square power button with
+status, **Latency** and **Public IP** pills; the **Proxy / System proxy / TUN** segmented
+switcher; **Connected to** and **Data** cards (including the local HTTP and SOCKS5 addresses);
+and the device/VPN feature cards below. **Logs** shows the live `sing-box` output. All dialogs
+(settings with HTTP and SOCKS5 port fields, locations, account, help) share the same palette.
+The main screen also shows a feature summary tile for each VPN feature and opens Settings on
+click. The layout adapts to small windows (the overview is checked to fit at 673×743).
+
+### Account and registration
+
+- **Set up this device** asks `POST /api/v1/devices/puzzle` for a proof-of-work challenge, solves
+  it (`SHA256(challenge:nonce)` with the requested leading zero bits), and registers via
+  `POST /api/v1/devices`. New installs may be rate-limited; when the puzzle endpoint returns
+  403/429 the app opens `https://zoneblade.com/human-check` in an embedded WebView/QtWebEngine
+  view with Cloudflare Turnstile (same site key/action as the extension) and registers with that
+  token.
+- **This app's own device only** — no browser, Chrome profile or linked account is needed. The
+  app never reads Chrome, Edge, Brave or Chromium profiles, extension storage or LevelDB files,
+  and it does not import browser sessions. The tokens in `~/.local/share/zoneblade/session.json`
+  are always issued to the device this app registered and are refreshed/rotated by this app. A
+  Chrome-mirrored session left over from an older build is discarded at startup and never
+  reused. **Sign out** (`POST /api/v1/devices/current/sign-out`) revokes this app's own device and
+  clears local state.
+- **Link account** (`POST /api/v1/devices/current/link-code`) shows a code and opens the sign-in
+  page to attach the device to an existing account. This is optional.
+
+Free plan: 5 exit countries (GB, DE, US, JP, AU); Premium unlocks all 180 locations. Exit IP is
+verified through the active connection against `https://api.country.is/`. The app does not query
+`/api/v1/usage`, display a usage card, or enforce any usage limit; server-side free-tier rules
+still remain under ZoneBlade's control.
+
+## Android
+
+### Build
+
+Requirements: JDK 17+ (a JDK 21 or newer runtime works; the Gradle wrapper uses Gradle 9.2.1),
+Android SDK with platform 35 and build-tools 35/36, `ANDROID_HOME` (or `android/local.properties`
+with `sdk.dir=...`).
+
+```bash
+cd android
+./gradlew --offline :app:assembleDebug     # or omit --offline on a fresh machine
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+Output: `android/app/build/outputs/apk/debug/app-debug.apk` (~160 MB, debug-signed,
+arm64-v8a + x86_64).
+
+For a signed release APK, run `android/build-release.sh`; it creates or unlocks a
+keystore under `android/keystore/` (gitignored), verifies the signature with
+`apksigner` and writes `dist/ZoneBlade-<version>-release.apk`. The signing
+password is requested interactively and is never written to disk.
+
+The engine is the prebuilt `libbox.so` from the official sing-box for Android 1.14.10 APK
+(`lib/arm64-v8a/` and `lib/x86_64/`), with Java bindings generated from the sing-box 1.14.10
+source in `android/app/src/main/java/`. No NDK is required to build the APK. `arm64-v8a` and
+`x86_64` are packaged; other ABIs are not supported. `minSdk 26` (Android 8.0), `targetSdk 35`.
+`go/Seq.java` is patched to call `System.loadLibrary("box")` so it loads `libbox.so`.
+
+### Behaviour
+
+- **Set up this device** registers via the same puzzle flow as the desktop app, falling back to
+  Turnstile on `https://zoneblade.com/human-check` in an in-app `WebView` when the puzzle
+  endpoint is rate-limited (403/429). No Chrome profile or linked account is needed.
+- **Connect** asks for Android VPN consent (`VpnService.prepare`), starts a foreground
+  `VpnService` with `FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED`, and runs libbox with a TUN inbound
+  (`172.31.255.1/30`, auto/strict route, mixed stack, MTU 1500), DoH routed through the proxy
+  (Cloudflare `1.1.1.1` by default; Google, Quad9 or AdGuard selectable in VPN features), private
+  IPs direct, everything else through the ZoneBlade HTTP outbound. Proxy hostnames are resolved
+  on the JVM side and passed to sing-box as IP addresses with TLS SNI set to the hostname;
+  outbound sockets are `protect()`ed. IPv6 zone ids from Java interface addresses are stripped
+  before passing prefixes to libbox.
+- **Disconnect** closes the service, tun and notification. The notification has a Disconnect
+  action; revoking the VPN from Android settings also stops the app cleanly.
+- **Locations** — all 180 locations are available in a searchable picker; the free
+  plan unlocks the same 5 countries and marks the rest Premium. A selected Premium country falls
+  back to GB on a free session. Switching country while connected reloads libbox with the new
+  config (`startOrReloadService`); busy/slow markers come from `/api/v1/devices/current`.
+- **VPN features** — Android applies the same upstream chaining (SOCKS5/HTTP/HTTPS hop resolved on
+  the JVM side and passed as an IP, with TLS SNI retained for HTTPS), Block QUIC, Block IPv6
+  (`ipv4_only` DNS), split-tunnel bypass list and DoH provider (Cloudflare/Google/Quad9/AdGuard)
+  to the libbox TUN config. Changing a feature reloads the running VPN. Auto-connect on launch
+  connects automatically when VPN consent is already granted.
+- **Account** uses `/api/v1/devices/current`; there is no usage-limit screen and no
+  `/api/v1/usage` call. Link-code sign-in is optional and opens the system browser; sign-out
+  revokes the device and clears local state.
+- The app's own traffic is inside the VPN (only libbox's outbound socket is protected), so the
+  exit-IP check against `https://api.country.is/` sees the real exit.
+- Access tokens are refreshed proactively (on connect with a 60 s safety margin and by a service
+  ticker every 5 minutes when under 15 minutes remain); the rotated token triggers a config
+  reload, and 401 signs the device out while 403 marks it suspended.
+
+### Android notes and verification
+
+- Verified live on an x86_64 Android emulator: the APK builds and installs, connects the VPN with
+  consent, starts libbox on the TUN interface and reports the real exit IP through
+  `https://api.country.is/` once traffic is routed through the ZoneBlade HTTPS proxy. The
+  arm64-v8a runtime was not available in that environment, though its `libbox.so` comes from the
+  same official 1.14.10 build.
+- Registration is puzzle-first. When the server rate-limits new installs, the Cloudflare
+  Turnstile human check is shown inside the app's WebView (not Chrome) and still has to be
+  completed; Cloudflare availability is outside the app's control.
+- Neither desktop nor Android imports Chrome or other browser-profile sessions; both register
+  and manage their own device. Optional account linking opens the sign-in page in the browser.
+
+## Packaging and releases
+
+- `bin/package-linux` builds a Release binary, stages an AppDir with `linuxdeploy` and
+  `linuxdeploy-plugin-qt` (downloaded to `build/tools/` on first use), bundles `sing-box` 1.14.12
+  (`sing-box`, `libcronet.so` and its license), and writes
+  `dist/ZoneBlade-<version>-linux-x64.tar.gz` and
+  `dist/ZoneBlade-<version>-linux-x64.AppImage`. Set `ZONEBLADE_SKIP_BUILD=1` to reuse an
+  existing Release build, `ZONEBLADE_SINGBOX_DIR` to use an already-extracted sing-box folder,
+  or `ZONEBLADE_SKIP_APPIMAGE=1` to build only the tarball.
+- `bin/build-windows` builds `zoneblade.exe` and runs `windeployqt` on Windows;
+  `bin/package-windows` adds `sing-box.exe`, `libcronet.dll`, the sing-box license, `README.md`
+  and the project license, then writes `dist/ZoneBlade-<version>-windows-x64.zip`. Point
+  `ZONEBLADE_WIN_BUNDLE_DIR` at a deployed app folder and `ZONEBLADE_SINGBOX_DIR` at a folder
+  with `sing-box.exe`, `libcronet.dll` and `LICENSE` if they are not in the default locations.
+- `.github/workflows/release.yml` runs on `v*` tag pushes and on manual dispatch. It builds the
+  Linux and Windows packages, generates `SHA256SUMS`, uploads a combined
+  `zoneblade-release-assets` workflow artifact (also for dispatches on branches) and, for tag
+  pushes, publishes a GitHub Release with those assets. The tag must match the version in
+  `project(zoneblade VERSION ...)` in `CMakeLists.txt` — currently `0.2.0`, so tag `v0.2.0`.
+
+```bash
+# Reproduce a local release (the Windows zip needs a deployed Windows build):
+./bin/package-linux
+./bin/package-windows
+```
+
+## Notes on the ZoneBlade service
+
+- ZoneBlade is a third-party service; this project is not affiliated with it. Use it for personal
+  use in line with ZoneBlade's terms.
+- The `JP` exit has been observed to fail from some networks (DNS returns a different host or
+  connections reset/time out); GB/DE/US/AU were verified live from this environment, and GB was
+  also verified through the Android emulator.
+- Free tier: 1 device session per install and 5 exit countries. Any monthly usage limit is
+  enforced by ZoneBlade's server, not by this client; the client does not query or display it.
+
+## Third-party components and license
+
+- This project's own code is MIT licensed (see `LICENSE`).
+- Desktop release packages bundle `sing-box` 1.14.12 and its `libcronet` runtime (GPL-3.0, see
+  `LICENSE-sing-box.txt` in each package). Source for those components is available from the
+  [sing-box project](https://github.com/SagerNet/sing-box).
+- Android embeds prebuilt `libbox.so` for `arm64-v8a` and `x86_64` plus generated bindings from
+  sing-box / sing-box for Android 1.14.10 (GPL-3.0). Source for those components is available
+  from the sing-box project.

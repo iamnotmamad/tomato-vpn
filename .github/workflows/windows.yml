@@ -1,0 +1,47 @@
+name: Windows
+
+on:
+  pull_request:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Build Windows x64
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Qt 6
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.3'
+          arch: win64_msvc2022_64
+          cache: true
+
+      - name: Set up the MSVC environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Build and stage
+        env:
+          ZONEBLADE_WIN_GENERATOR: Ninja
+        run: bin/build-windows
+
+      - name: Check the executable
+        run: ls -l build/windows/dist/zoneblade.exe
+
+      - name: Upload the Windows app
+        uses: actions/upload-artifact@v4
+        with:
+          name: zoneblade-windows-x64
+          path: build/windows/dist/
+          if-no-files-found: error

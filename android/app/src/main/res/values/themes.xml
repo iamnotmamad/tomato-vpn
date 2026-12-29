@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.ZoneBlade" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#0B0506</item>
+        <item name="android:colorPrimary">#FF4B4B</item>
+        <item name="android:colorPrimaryDark">#0B0506</item>
+        <item name="android:colorAccent">#FF4B4B</item>
+        <item name="android:colorControlNormal">#C7A4A6</item>
+        <item name="android:colorControlActivated">#FF4B4B</item>
+        <item name="android:colorControlHighlight">#33FF7A6A</item>
+        <item name="android:statusBarColor">#0B0506</item>
+        <item name="android:navigationBarColor">#080405</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:fontFamily">sans</item>
+        <item name="android:alertDialogTheme">@style/Theme.ZoneBlade.Dialog</item>
+        <item name="android:dialogTheme">@style/Theme.ZoneBlade.Dialog</item>
+    </style>
+
+    <style name="Theme.ZoneBlade.Dialog" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/dialog_bg</item>
+        <item name="android:colorBackground">#160B0E</item>
+        <item name="android:colorAccent">#FF5A55</item>
+        <item name="android:colorControlActivated">#FF4B4B</item>
+        <item name="android:colorControlNormal">#C7A4A6</item>
+        <item name="android:colorControlHighlight">#33FF7A6A</item>
+        <item name="android:textColorPrimary">#FFF4F2</item>
+        <item name="android:textColorSecondary">#C7A4A6</item>
+        <item name="android:textColorTertiary">#C7A4A6</item>
+        <item name="android:textColorAlertDialogListItem">#FFF4F2</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>

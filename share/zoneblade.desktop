@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=ZoneBlade
+Comment=Unofficial client for the ZoneBlade proxy service
+Exec=zoneblade
+Icon=zoneblade
+Terminal=false
+Categories=Network;Utility;
+StartupWMClass=zoneblade

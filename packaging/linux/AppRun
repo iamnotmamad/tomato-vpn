@@ -1,0 +1,11 @@
+#!/bin/sh
+# AppRun for the ZoneBlade AppDir / AppImage / portable Linux tarball.
+# Keeps the bundled Qt and libcronet libraries on the search path, including
+# for the sing-box child process which loads libcronet.so at runtime.
+if [ -n "${APPDIR:-}" ]; then
+  APP_DIR="$APPDIR"
+else
+  APP_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+fi
+export LD_LIBRARY_PATH="$APP_DIR/usr/lib:$APP_DIR/usr/bin${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+exec "$APP_DIR/usr/bin/zoneblade" "$@"

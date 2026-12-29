@@ -1,0 +1,171 @@
+#!/usr/bin/env bash
+# Build zoneblade for 64-bit Windows and, on a Windows host, stage a runnable
+# folder with the Qt runtime (windeployqt).
+#
+# Native Windows (Git Bash / MSYS2), Qt 6 + MSVC or MinGW installed:
+#   bin/build-windows
+#   QT_WIN_PREFIX=C:/Qt/6.8.3/msvc2022_64 \
+#     ZONEBLADE_WIN_GENERATOR="Visual Studio 17 2022" bin/build-windows
+#
+# Cross-compile from Linux with MinGW-w64 and a Qt 6 Windows MinGW kit:
+#   QT_WIN_PREFIX=/opt/Qt/6.8.3/mingw_64 QT_HOST_PATH=/usr bin/build-windows
+#
+# Environment:
+#   QT_WIN_PREFIX           Qt 6 Windows kit (.../mingw_64 or .../msvc2022_64)
+#   QT_HOST_PATH            host Qt 6 for moc/rcc/qmlcachegen in cross builds;
+#                           match the target Qt version (default: qmake6 prefix)
+#   MINGW_PREFIX            cross compiler prefix (default x86_64-w64-mingw32)
+#   ZONEBLADE_WIN_BUILD     build directory (default <repo>/build/windows)
+#   ZONEBLADE_WIN_DIST      staging directory (default <build>/dist)
+#   ZONEBLADE_WIN_GENERATOR CMake generator (e.g. Ninja, "Visual Studio 17 2022");
+#                           defaults to Ninja for cross builds, CMake's choice on Windows
+#   ZONEBLADE_WIN_ARCH      Visual Studio generator platform (default x64)
+#   ZONEBLADE_DEPLOY        set to 0 to skip staging/windeployqt
+#   ZONEBLADE_BUILD_TESTS   ON/OFF (default OFF: the test suite targets Linux desktops)
+#   ZONEBLADE_SINGBOX_DIR   optional folder containing sing-box.exe, libcronet.dll
+#                           and LICENSE; all three are copied beside the app
+#   ZONEBLADE_SINGBOX_EXE   optional path to a sing-box.exe to copy beside the app
+#                           (libcronet.dll and LICENSE from the same folder too)
+#   WINDEPLOYQT             path to windeployqt.exe if it is not on PATH
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+build="${ZONEBLADE_WIN_BUILD:-$root/build/windows}"
+dist="${ZONEBLADE_WIN_DIST:-$build/dist}"
+deploy="${ZONEBLADE_DEPLOY:-1}"
+tests="${ZONEBLADE_BUILD_TESTS:-OFF}"
+
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*) native=1 ;;
+  *) native=0 ;;
+esac
+
+cmake_args=(-S "$root" -B "$build" -DCMAKE_BUILD_TYPE=Release "-DZONEBLADE_BUILD_TESTS=$tests")
+generator="${ZONEBLADE_WIN_GENERATOR:-}"
+
+if [ "$native" = 0 ]; then
+  prefix="${MINGW_PREFIX:-x86_64-w64-mingw32}"
+  if ! command -v "${prefix}-g++" >/dev/null 2>&1; then
+    echo "error: ${prefix}-g++ not found; install MinGW-w64 or set MINGW_PREFIX." >&2
+    exit 1
+  fi
+  if [ -z "${QT_WIN_PREFIX:-}" ]; then
+    echo "error: set QT_WIN_PREFIX to a Qt 6 Windows MinGW kit (for example /opt/Qt/6.8.3/mingw_64)." >&2
+    exit 1
+  fi
+  host_qt="${QT_HOST_PATH:-}"
+  if [ -z "$host_qt" ] && command -v qmake6 >/dev/null 2>&1; then
+    host_qt="$(qmake6 -query QT_INSTALL_PREFIX 2>/dev/null || true)"
+  fi
+  cmake_args+=(
+    "-DCMAKE_TOOLCHAIN_FILE=$root/packaging/windows/toolchain-mingw64.cmake"
+    "-DCMAKE_PREFIX_PATH=$QT_WIN_PREFIX"
+    "-DZONEBLADE_MINGW_PREFIX=$prefix"
+  )
+  if [ -n "$host_qt" ]; then
+    cmake_args+=("-DQT_HOST_PATH=$host_qt")
+  else
+    echo "warning: QT_HOST_PATH is not set and qmake6 was not found; CMake needs host moc/rcc for the target Qt version." >&2
+  fi
+  if [ -z "$generator" ] && command -v ninja >/dev/null 2>&1; then
+    generator=Ninja
+  fi
+else
+  qt_prefix="${QT_WIN_PREFIX:-${QT_ROOT_DIR:-}}"
+  if [ -n "$qt_prefix" ]; then
+    cmake_args+=("-DCMAKE_PREFIX_PATH=$qt_prefix")
+  fi
+  if [ -z "$generator" ] && [ -n "${CMAKE_GENERATOR:-}" ]; then
+    generator="$CMAKE_GENERATOR"
+  fi
+  if [ -z "$generator" ] && [ -n "$qt_prefix" ]; then
+    case "$qt_prefix" in
+      *[Mm][Ii][Nn][Gg][Ww]*)
+        if command -v ninja >/dev/null 2>&1; then generator=Ninja; fi
+        ;;
+    esac
+  fi
+fi
+
+if [ -n "$generator" ]; then
+  cmake_args+=(-G "$generator")
+  case "$generator" in
+    Visual\ Studio*) cmake_args+=(-A "${ZONEBLADE_WIN_ARCH:-x64}") ;;
+  esac
+fi
+
+cmake "${cmake_args[@]}"
+cmake --build "$build" --config Release --parallel
+
+exe=""
+for candidate in "$build/zoneblade.exe" "$build/Release/zoneblade.exe"; do
+  if [ -f "$candidate" ]; then
+    exe="$candidate"
+    break
+  fi
+done
+if [ -z "$exe" ]; then
+  echo "error: the build finished but zoneblade.exe was not found under $build." >&2
+  exit 1
+fi
+echo "Built $exe"
+
+if [ "$deploy" = 0 ]; then
+  exit 0
+fi
+
+mkdir -p "$dist"
+cp -f "$exe" "$dist/zoneblade.exe"
+if [ -n "${ZONEBLADE_SINGBOX_DIR:-}" ]; then
+  for file in sing-box.exe libcronet.dll LICENSE; do
+    if [ ! -f "$ZONEBLADE_SINGBOX_DIR/$file" ]; then
+      echo "error: $ZONEBLADE_SINGBOX_DIR/$file was not found." >&2
+      exit 1
+    fi
+  done
+  cp -f "$ZONEBLADE_SINGBOX_DIR/sing-box.exe" "$dist/sing-box.exe"
+  cp -f "$ZONEBLADE_SINGBOX_DIR/libcronet.dll" "$dist/libcronet.dll"
+  cp -f "$ZONEBLADE_SINGBOX_DIR/LICENSE" "$dist/LICENSE-sing-box.txt"
+elif [ -n "${ZONEBLADE_SINGBOX_EXE:-}" ]; then
+  cp -f "$ZONEBLADE_SINGBOX_EXE" "$dist/sing-box.exe"
+  sb_dir="$(dirname "$ZONEBLADE_SINGBOX_EXE")"
+  if [ -f "$sb_dir/libcronet.dll" ]; then
+    cp -f "$sb_dir/libcronet.dll" "$dist/libcronet.dll"
+  fi
+  if [ -f "$sb_dir/LICENSE" ]; then
+    cp -f "$sb_dir/LICENSE" "$dist/LICENSE-sing-box.txt"
+  fi
+fi
+
+if [ "$native" = 0 ]; then
+  echo "Built $dist/zoneblade.exe. windeployqt.exe cannot run on this host;"
+  echo "run windeployqt on Windows (or copy the Qt DLLs/plugins/QML modules yourself) to make it runnable."
+  exit 0
+fi
+
+windeployqt="${WINDEPLOYQT:-}"
+if [ -z "$windeployqt" ]; then
+  for candidate in "${QT_WIN_PREFIX:+$QT_WIN_PREFIX/bin/windeployqt.exe}" "${QT_ROOT_DIR:+$QT_ROOT_DIR/bin/windeployqt.exe}"; do
+    if [ -n "$candidate" ] && [ -f "$candidate" ]; then
+      windeployqt="$candidate"
+      break
+    fi
+  done
+fi
+if [ -z "$windeployqt" ]; then
+  if command -v windeployqt.exe >/dev/null 2>&1; then
+    windeployqt="$(command -v windeployqt.exe)"
+  elif command -v windeployqt >/dev/null 2>&1; then
+    windeployqt="$(command -v windeployqt)"
+  fi
+fi
+if [ -z "$windeployqt" ]; then
+  echo "warning: windeployqt was not found; $dist/zoneblade.exe has no Qt runtime beside it yet." >&2
+  exit 0
+fi
+
+if ! "$windeployqt" --release --compiler-runtime --qmldir "$root/src" "$dist/zoneblade.exe"; then
+  echo "warning: windeployqt --compiler-runtime failed; retrying without the compiler runtime." >&2
+  "$windeployqt" --release --qmldir "$root/src" "$dist/zoneblade.exe"
+fi
+echo "Staged $dist/zoneblade.exe with its Qt runtime"
