@@ -345,7 +345,7 @@ bool Engine::start(const QString &binary, const QString &configPath, int apiPort
                            "-WorkingDirectory (Split-Path -Parent %2) -Verb RunAs "
                            "-WindowStyle Hidden -PassThru; "
                            "$process.Id | Out-File -Encoding ascii %3; "
-                           "$process.WaitForExit(); "
+                           "while (-not $process.HasExited) { Start-Sleep -Milliseconds 200 }; "
                            "exit $process.ExitCode")
                 .arg(powerShellQuote(configPath), powerShellQuote(binary), powerShellQuote(pidFile));
         m_process->start("powershell", {"-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script});
