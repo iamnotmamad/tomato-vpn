@@ -30,7 +30,9 @@ jobs:
       - name: Duplicate TUN instance and log output
         run: |
           $root = Join-Path $env:RUNNER_TEMP 'Tomato VPN Test Dir'
+          $helpers = Join-Path $env:RUNNER_TEMP 'helpers'
           New-Item -ItemType Directory -Force -Path $root | Out-Null
+          New-Item -ItemType Directory -Force -Path $helpers | Out-Null
           $bin = Join-Path $env:SINGBOX_DIR 'sing-box.exe'
           $bin2 = Join-Path $root 'sing-box.exe'
           Copy-Item $bin $bin2
@@ -45,15 +47,14 @@ jobs:
             return ($cfg | ConvertTo-Json -Depth 10)
           }
           function StartElevatedHelper($binPath, $configPath, $pidFile, $tag) {
-            $arguments = 'run -c "' + $configPath + '"'
             $script = @"
           `$ErrorActionPreference = 'Stop'; `$arguments = 'run -c "' + '$configPath' + '"'; `$process = Start-Process -FilePath '$binPath' -ArgumentList `$arguments -WorkingDirectory (Split-Path -Parent '$binPath') -Verb RunAs -WindowStyle Hidden -PassThru; `$process.Id | Out-File -Encoding ascii '$pidFile'; `$process.WaitForExit(); exit `$process.ExitCode
           "@
-            $helper = Join-Path $root "helper-$tag.ps1"
+            $helper = Join-Path $helpers "helper-$tag.ps1"
             Set-Content -Path $helper -Value $script -Encoding ascii
-            $out = Join-Path $root "helper-$tag.out"
-            $err = Join-Path $root "helper-$tag.err"
-            return Start-Process -FilePath 'powershell' -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File',$helper) -NoNewWindow -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+            $out = Join-Path $helpers "helper-$tag.out"
+            $err = Join-Path $helpers "helper-$tag.err"
+            return Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File',$helper) -NoNewWindow -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
           }
           $cfg1 = Join-Path $root 'sing box 1.json'
           $log1 = Join-Path $root 'sing-box-1.log'
@@ -71,10 +72,9 @@ jobs:
           }
           "instance1 ready=$ready1 helperExited=$($h1.HasExited) helperRc=$(if ($h1.HasExited){$h1.ExitCode}else{'running'})"
           "instance1 pidfile=$(Get-Content $pid1 -ErrorAction SilentlyContinue)"
-          "instance1 helper stderr=$(Get-Content (Join-Path $root 'helper-one.err') -Raw -ErrorAction SilentlyContinue)"
+          "instance1 helper stderr=$(Get-Content (Join-Path $helpers 'helper-one.err') -Raw -ErrorAction SilentlyContinue)"
           "instance1 log:"; Get-Content $log1 -ErrorAction SilentlyContinue
 
-          # second concurrent instance (stale process simulation)
           $cfg2 = Join-Path $root 'sing box 2.json'
           $log2 = Join-Path $root 'sing-box-2.log'
           Set-Content -Path $cfg2 -Value (MakeConfig 19092 $log2) -Encoding utf8
@@ -85,10 +85,9 @@ jobs:
           if (-not $finished2) {
             try { $r2 = Invoke-WebRequest -Uri 'http://127.0.0.1:19092/version' -Headers @{Authorization='Bearer secret'} -UseBasicParsing -TimeoutSec 2; "instance2 api=$($r2.StatusCode)" } catch { "instance2 api error: $($_.Exception.Message)" }
           }
-          "instance2 helper stderr=$(Get-Content (Join-Path $root 'helper-two.err') -Raw -ErrorAction SilentlyContinue)"
+          "instance2 helper stderr=$(Get-Content (Join-Path $helpers 'helper-two.err') -Raw -ErrorAction SilentlyContinue)"
           "instance2 log:"; Get-Content $log2 -ErrorAction SilentlyContinue
 
-          # Stop instances (already elevated runner so Stop-Process works)
           foreach ($pf in @($pid1, $pid2)) {
             $procId = (Get-Content $pf -ErrorAction SilentlyContinue | Select-Object -First 1)
             if ($procId) { Stop-Process -Id ([int]$procId) -Force -ErrorAction SilentlyContinue }
@@ -96,7 +95,6 @@ jobs:
           Get-Process sing-box -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
           Start-Sleep -Seconds 2
 
-          # third instance after force kill
           $cfg3 = Join-Path $root 'sing box 3.json'
           $log3 = Join-Path $root 'sing-box-3.log'
           Set-Content -Path $cfg3 -Value (MakeConfig 19093 $log3) -Encoding utf8
@@ -112,14 +110,17 @@ jobs:
             if ($h3.HasExited) { break }
           }
           "instance3 ready=$ready3 helperExited=$($h3.HasExited) helperRc=$(if ($h3.HasExited){$h3.ExitCode}else{'running'})"
+          "instance3 helper stderr=$(Get-Content (Join-Path $helpers 'helper-three.err') -Raw -ErrorAction SilentlyContinue)"
           "instance3 log:"; Get-Content $log3 -ErrorAction SilentlyContinue
           Get-Process sing-box -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 
       - name: Medium integrity helper
         run: |
           $root = Join-Path $env:RUNNER_TEMP 'Medium Test'
+          $helpers = Join-Path $env:RUNNER_TEMP 'helpers-medium'
           New-Item -ItemType Directory -Force -Path $root | Out-Null
-          $helper = Join-Path $root 'helper.ps1'
+          New-Item -ItemType Directory -Force -Path $helpers | Out-Null
+          $helper = Join-Path $helpers 'helper.ps1'
           $pidFile = Join-Path $root 'child.pid'
           $bin = Join-Path $env:SINGBOX_DIR 'sing-box.exe'
           $cfg = Join-Path $root 'config.json'
@@ -135,17 +136,14 @@ jobs:
           `$ErrorActionPreference = 'Stop'; `$arguments = 'run -c "' + '$cfg' + '"'; `$process = Start-Process -FilePath '$bin' -ArgumentList `$arguments -WorkingDirectory (Split-Path -Parent '$bin') -Verb RunAs -WindowStyle Hidden -PassThru; `$process.Id | Out-File -Encoding ascii '$pidFile'; `$process.WaitForExit(); exit `$process.ExitCode
           "@
           Set-Content -Path $helper -Value $script -Encoding ascii
-          $wrapper = Join-Path $root 'run-medium.cmd'
-          Set-Content -Path $wrapper -Value "@echo off`r`nwhoami /groups | findstr /i `"Mandatory Label`"`r`npowershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$helper`"`r`necho helper_rc=%ERRORLEVEL%`r`n" -Encoding ascii
-          $out = Join-Path $root 'medium.out'
-          $err = Join-Path $root 'medium.err'
-          $p = Start-Process -FilePath 'runas.exe' -ArgumentList @('/trustlevel:0x20000', "`"cmd.exe /c `"`"$wrapper`"`"`"") -NoNewWindow -PassThru -RedirectStandardOutput $out -RedirectStandardError $err -RedirectStandardInput (Join-Path $root 'empty.txt')
-          Set-Content -Path (Join-Path $root 'empty.txt') -Value ''
+          $wrapper = Join-Path $helpers 'run-medium.cmd'
+          $medlog = Join-Path $helpers 'medium.log'
+          Set-Content -Path $wrapper -Value "@echo off`r`nwhoami /groups > `"$medlog`" 2>&1`r`necho --- >> `"$medlog`"`r`npowershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$helper`" >> `"$medlog`" 2>&1`r`necho helper_rc=%ERRORLEVEL% >> `"$medlog`"`r`n" -Encoding ascii
+          Start-Process -FilePath 'runas.exe' -ArgumentList '/trustlevel:0x20000', ('cmd.exe /c "' + $wrapper + '"')
+          # also directly check the exact engine-style -Command invocation from current (high) process
           Start-Sleep -Seconds 6
-          "medium still running=$(-not $p.HasExited) rc=$(if($p.HasExited){$p.ExitCode}else{'running'})"
           "pidfile=$(Get-Content $pidFile -ErrorAction SilentlyContinue)"
-          "medium stdout:"; Get-Content $out -Raw -ErrorAction SilentlyContinue
-          "medium stderr:"; Get-Content $err -Raw -ErrorAction SilentlyContinue
+          "medium log:"; Get-Content $medlog -Raw -ErrorAction SilentlyContinue
           $procId = Get-Content $pidFile -ErrorAction SilentlyContinue | Select-Object -First 1
           if ($procId) { Stop-Process -Id ([int]$procId) -Force -ErrorAction SilentlyContinue }
           Get-Process sing-box -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
