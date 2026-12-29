@@ -117,7 +117,7 @@ fi
 mkdir -p "$dist"
 cp -f "$exe" "$dist/zoneblade.exe"
 if [ -n "${ZONEBLADE_SINGBOX_DIR:-}" ]; then
-  for file in sing-box.exe libcronet.dll LICENSE; do
+  for file in sing-box.exe libcronet.dll wintun.dll LICENSE; do
     if [ ! -f "$ZONEBLADE_SINGBOX_DIR/$file" ]; then
       echo "error: $ZONEBLADE_SINGBOX_DIR/$file was not found." >&2
       exit 1
@@ -125,12 +125,16 @@ if [ -n "${ZONEBLADE_SINGBOX_DIR:-}" ]; then
   done
   cp -f "$ZONEBLADE_SINGBOX_DIR/sing-box.exe" "$dist/sing-box.exe"
   cp -f "$ZONEBLADE_SINGBOX_DIR/libcronet.dll" "$dist/libcronet.dll"
+  cp -f "$ZONEBLADE_SINGBOX_DIR/wintun.dll" "$dist/wintun.dll"
   cp -f "$ZONEBLADE_SINGBOX_DIR/LICENSE" "$dist/LICENSE-sing-box.txt"
 elif [ -n "${ZONEBLADE_SINGBOX_EXE:-}" ]; then
   cp -f "$ZONEBLADE_SINGBOX_EXE" "$dist/sing-box.exe"
   sb_dir="$(dirname "$ZONEBLADE_SINGBOX_EXE")"
   if [ -f "$sb_dir/libcronet.dll" ]; then
     cp -f "$sb_dir/libcronet.dll" "$dist/libcronet.dll"
+  fi
+  if [ -f "$sb_dir/wintun.dll" ]; then
+    cp -f "$sb_dir/wintun.dll" "$dist/wintun.dll"
   fi
   if [ -f "$sb_dir/LICENSE" ]; then
     cp -f "$sb_dir/LICENSE" "$dist/LICENSE-sing-box.txt"
