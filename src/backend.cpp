@@ -341,7 +341,7 @@ void Backend::ensureCountryAllowed() {
 void Backend::applyFeatureChange(bool reloadEngine) {
     saveSettings();
     emit settingsChanged();
-    if (reloadEngine && connected() && m_engine.isRunning()) {
+    if (reloadEngine && (connected() || connecting()) && m_engine.isRunning()) {
         if (writeEngineConfig())
             m_engine.reload(m_configPath);
     }
@@ -616,10 +616,9 @@ void Backend::setCountry(const QString &code) {
         emit statusChanged();
         if (writeEngineConfig() && m_engine.isRunning())
             m_engine.reload(m_configPath);
-        if (connected())
-            setStatus(m_exitIp.isEmpty() ? "connecting" : "connected",
-                      m_exitIp.isEmpty() ? tr("Connecting to %1…").arg(zb::countryName(m_country))
-                                         : tr("Connected through %1").arg(zb::countryName(m_country)));
+        if (connected() || connecting())
+            setStatus("connecting",
+                      tr("Connecting to %1…").arg(zb::countryName(m_country)));
     }
 }
 
@@ -1723,8 +1722,7 @@ void Backend::requestExitCheck(quint64 seq) {
         } else {
             setError(QString());
             setStatus(m_exitIp.isEmpty() ? "connecting" : "connected",
-                      m_exitIp.isEmpty() ? tr("Connecting to %1…").arg(zb::countryName(m_country))
-                                         : tr("Connected through %1").arg(zb::countryName(m_country)));
+                      tr("Connecting to %1…").arg(zb::countryName(m_country)));
         }
         emit statusChanged();
     });
