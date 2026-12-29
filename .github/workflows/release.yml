@@ -318,20 +318,16 @@ jobs:
           python3 - "$apk_arm" "lib/arm64-v8a/libbox.so" <<'PY'
           import sys, zipfile
           with zipfile.ZipFile(sys.argv[1]) as zf:
-              names = set(zf.namelist())
-          required = sys.argv[2]
-            if required not in names:
-                  raise SystemExit(f"missing {required} in {sys.argv[1]}")
+              names=set(zf.namelist())
+          if sys.argv[2] not in names: raise SystemExit(f"missing {sys.argv[2]} in {sys.argv[1]}")
           print(f"verified {len(names)} entries in {sys.argv[1]}")
           PY
           python3 - "$apk_x86" "lib/x86_64/libbox.so" <<'PY'
           import sys, zipfile
           with zipfile.ZipFile(sys.argv[1]) as zf:
-            names = set(zf.namelist())
-            required = sys.argv[2]
-            if required not in names:
-              raise SystemExit(f"missing {required} in {sys.argv[1]}")
-            print(f"verified {len(names)} entries in {sys.argv[1]}")
+              names=set(zf.namelist())
+          if sys.argv[2] not in names: raise SystemExit(f"missing {sys.argv[2]} in {sys.argv[1]}")
+          print(f"verified {len(names)} entries in {sys.argv[1]}")
           PY
           mkdir -p dist
           cp "$apk_arm" "dist/TomatoVPN-${{ needs.version.outputs.version }}-android-arm64.apk"
