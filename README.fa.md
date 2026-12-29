@@ -88,7 +88,7 @@ Tomato VPN هنگام اجرا نسخه جدید را از GitHub Releases بر�
 
 ### پیش‌نیازها
 
-- CMake 3.21+، کامپایلر C++17، Qt 6 (Core، Gui، Network، Qml، Quick، QuickControls2؛ در لینوکس DBus و برای تست‌ها Test؛ WebEngineQuick برای بررسی انسانی داخلی اختیاری است)
+- CMake 3.21+، کامپایلر C++17، Qt 6 (Core، Gui، Network، Qml، Quick، QuickControls2؛ در لینوکس DBus و WebEngineQuick، و برای تست‌ها Test). در لینوکس WebEngineQuick به همراه WebChannel و Positioning برای بررسی انسانی داخلی الزامی است؛ بسته‌های انتشار کل روابط Qt WebEngine (کتابخانه‌ها، `QtWebEngineProcess`، منابع و زبان‌ها) را همراه خود دارند و نیازی به نصب جداگانه نیست.
 - `sing-box` 1.12 یا جدیدتر (در بسته‌های انتشار نسخه 1.14.12 همراه `libcronet` موجود است)
 - در لینوکس/مک `pkexec` برای حالت تونل کامل (TUN) و در ویندوز UAC
 

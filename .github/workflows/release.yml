@@ -67,8 +67,9 @@ jobs:
         with:
           version: '6.8.3'
           arch: linux_gcc_64
-          modules: 'qtwebengine'
+          modules: 'qtwebengine qtwebchannel qtpositioning'
           cache: true
+          cache-key-prefix: install-qt-action-webengine2
 
       - name: Install build dependencies
         run: |
@@ -106,6 +107,27 @@ jobs:
           grep -q '/usr/share/tomato/installer.sh$' "$RUNNER_TEMP/tarball.list"
           grep -q '/usr/share/tomato/tomato$' "$RUNNER_TEMP/tarball.list"
           grep -q '/usr/share/tomato/VERSION$' "$RUNNER_TEMP/tarball.list"
+          # The human check must ship completely inside the Linux package.
+          for entry in \
+            usr/lib/libQt6WebEngineCore.so.6 \
+            usr/lib/libQt6WebEngineQuick.so.6 \
+            usr/lib/libQt6WebChannel.so.6 \
+            usr/lib/libQt6WebChannelQuick.so.6 \
+            usr/lib/libQt6Positioning.so.6 \
+            usr/libexec/QtWebEngineProcess \
+            usr/resources/qtwebengine_resources.pak \
+            usr/resources/qtwebengine_resources_100p.pak \
+            usr/resources/qtwebengine_resources_200p.pak \
+            usr/resources/v8_context_snapshot.bin \
+            usr/translations/qtwebengine_locales/en-US.pak \
+            usr/qml/QtWebEngine/qmldir \
+            usr/qml/QtWebChannel/qmldir; do
+            grep -q "/$entry$" "$RUNNER_TEMP/tarball.list" || {
+              echo "error: Linux package is missing $entry" >&2
+              exit 1
+            }
+          done
+          readelf -d build/linux-release/zoneblade | grep -q 'libQt6WebEngineQuick.so.6'
 
           smoke="$RUNNER_TEMP/zoneblade-smoke"
           rm -rf "$smoke"

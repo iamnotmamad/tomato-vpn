@@ -36,7 +36,7 @@ page. Every new commit pushed to `master`/`main` automatically builds and publis
 | Platform | Asset | Notes |
 | --- | --- | --- |
 | Linux x64 (installer) | `installer.sh` | One-line installer, updater and uninstaller. |
-| Linux x64 (portable folder) | `TomatoVPN-<version>-linux-x64.tar.gz` | Bundles the Qt 6 runtime, `sing-box` 1.14.12 and `libcronet.so`. |
+| Linux x64 (portable folder) | `TomatoVPN-<version>-linux-x64.tar.gz` | Bundles the Qt 6 runtime (including Qt WebEngine for the human check), `sing-box` 1.14.12 and `libcronet.so`. |
 | Linux x64 (AppImage) | `TomatoVPN-<version>-linux-x64.AppImage` | Single-file portable build of the same bundle. |
 | Windows x64 (installer) | `TomatoVPN-Setup-<version>.exe` | Inno Setup installer with Start Menu/desktop shortcuts and an uninstaller. |
 | Windows x64 (portable zip) | `TomatoVPN-<version>-windows-x64.zip` | Bundles the Qt 6 runtime, `sing-box.exe` 1.14.12 and `libcronet.dll`. |
@@ -130,9 +130,11 @@ android/                 Android app (Kotlin, Gradle, VpnService + libbox)
 
 ### Requirements
 
-- CMake 3.21+, a C++17 compiler, Qt 6 (Core, Gui, Network, Qml, Quick, QuickControls2; DBus on
-  Linux; Test when building the test suite; WebEngineQuick is optional for the embedded human
-  check)
+- CMake 3.21+, a C++17 compiler, Qt 6 (Core, Gui, Network, Qml, Quick, QuickControls2; DBus and
+  WebEngineQuick on Linux; Test when building the test suite). On Linux, WebEngineQuick plus
+  WebChannel and Positioning are required for the embedded human check; release packages bundle
+  the complete Qt WebEngine runtime (libraries, `QtWebEngineProcess`, resources and locales) so
+  nothing extra needs to be installed.
 - `sing-box` 1.12 or newer (the app looks for it on `PATH`, or set its path in Settings:
   `/usr/bin/sing-box`, `/usr/local/bin/sing-box`, `~/.local/bin/sing-box` and common macOS/Windows
   locations are checked; `ZONEBLADE_SINGBOX=/path/to/sing-box` overrides it). On Windows, put

@@ -16,12 +16,17 @@ option(ZONEBLADE_BUILD_TESTS "Build the test suite" ON)
 set(zoneblade_qt_components Core Gui Network Qml Quick QuickControls2)
 if(UNIX AND NOT APPLE)
   list(APPEND zoneblade_qt_components DBus)
+  # Linux always ships the embedded human check, so WebEngine must never be
+  # silently skipped (as happened when the CI Qt kit lacked its modules).
+  list(APPEND zoneblade_qt_components WebEngineQuick)
 endif()
 if(ZONEBLADE_BUILD_TESTS)
   list(APPEND zoneblade_qt_components Test)
 endif()
 find_package(Qt6 REQUIRED COMPONENTS ${zoneblade_qt_components})
-find_package(Qt6 QUIET COMPONENTS WebEngineQuick)
+if(APPLE)
+  find_package(Qt6 QUIET COMPONENTS WebEngineQuick)
+endif()
 
 # Everything but main.cpp, shared by the app and the tests, so each source
 # compiles once and a new file in src/ needs no line here.

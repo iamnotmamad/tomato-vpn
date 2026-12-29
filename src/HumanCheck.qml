@@ -18,9 +18,23 @@ Item {
     property string statusText: qsTr("Loading the human check…")
     property bool handedOff: false
 
-    function injectCode(light, background) {
-        var bg = /^#[0-9a-fA-F]{6,8}$/.test(String(background)) ? String(background) : (light ? "#f7f7f8" : "#0e0e10");
-        var wt = light ? "light" : "dark";
+    // Fixed Tomato VPN palette: the human check always renders dark and red,
+    // independent of the desktop's Omarchy theme.
+    readonly property color bgColor: "#100709"
+    readonly property color panelColor: "#150A0D"
+    readonly property color accentColor: "#FF4B4B"
+    readonly property color accentPressedColor: "#D92B3A"
+    readonly property color textColor: "#FFF4F2"
+    readonly property color mutedColor: "#C99BA0"
+    readonly property color borderColor: Qt.rgba(1.0, 0.46, 0.44, 0.18)
+    readonly property int cornerRadius: 14
+
+    Material.theme: Material.Dark
+    Material.accent: root.accentColor
+
+    function injectCode() {
+        var bg = "#100709";
+        var wt = "dark";
         return `(function(bg, wt) {
             if (window.__zbInjected) return;
             window.__zbInjected = true;
@@ -28,14 +42,20 @@ Item {
             window.__zbHumanToken = "";
             window.__zbHumanError = "";
             try {
+                document.documentElement.style.background = bg;
+                if (document.body) document.body.style.background = bg;
                 var main = document.querySelector("main");
                 if (main) main.style.display = "none";
             } catch (e) {}
             var overlay = document.createElement("div");
             overlay.id = "__zbOverlay";
-            overlay.style.cssText = "position:fixed;top:0;left:0;right:0;bottom:0;display:flex;align-items:center;justify-content:center;background:" + bg + ";z-index:2147483647;";
+            overlay.style.cssText = "position:fixed;top:0;left:0;right:0;bottom:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;background:" + bg + ";z-index:2147483647;";
+            var brand = document.createElement("div");
+            brand.textContent = "Tomato VPN";
+            brand.style.cssText = "font-family:Vazirmatn,Segoe UI,system-ui,sans-serif;font-size:20px;font-weight:700;color:#FFF4F2;letter-spacing:0.3px;";
             var box = document.createElement("div");
             box.id = "__zbTurnstile";
+            overlay.appendChild(brand);
             overlay.appendChild(box);
             document.body.appendChild(overlay);
             var widgetId = null;
@@ -142,8 +162,8 @@ Item {
             WebEngineView {
                 id: view
                 anchors.fill: parent
-                backgroundColor: theme.background
-                url: "https://zoneblade.com/human-check?theme=" + (theme.light ? "light" : "dark")
+                backgroundColor: root.bgColor
+                url: "https://zoneblade.com/human-check?theme=dark"
 
                 onLoadingChanged: function(loadRequest) {
                     if (loadRequest.status === WebEngineView.LoadFailedStatus) {
@@ -152,7 +172,7 @@ Item {
                     } else if (loadRequest.status === WebEngineView.LoadSucceededStatus) {
                         root.phase = "checking"
                         root.statusText = qsTr("Checking you're human…")
-                        view.runJavaScript(root.injectCode(theme.light, String(theme.background)), function() {})
+                        view.runJavaScript(root.injectCode(), function() {})
                     }
                 }
             }
@@ -175,14 +195,14 @@ Item {
                     anchors.horizontalCenter: parent.horizontalCenter
                     text: root.phase === "loading" ? qsTr("Opening the check…") : qsTr("Please wait…")
                     font.pixelSize: 11
-                    color: theme.colors.muted
+                    color: root.mutedColor
                 }
             }
 
             Rectangle {
                 anchors.fill: parent
                 visible: root.phase === "error"
-                color: theme.background
+                color: root.bgColor
                 z: 10
 
                 ColumnLayout {
@@ -195,14 +215,14 @@ Item {
                         text: qsTr("The human check could not load.")
                         font.pixelSize: 15
                         font.bold: true
-                        color: theme.foreground
+                        color: root.textColor
                         horizontalAlignment: Text.AlignHCenter
                     }
                     Label {
                         Layout.fillWidth: true
                         text: root.errorText
                         font.pixelSize: 12
-                        color: theme.colors.muted
+                        color: root.mutedColor
                         wrapMode: Text.Wrap
                         horizontalAlignment: Text.AlignHCenter
                     }
@@ -219,13 +239,13 @@ Item {
                             view.reload()
                         }
                         background: Rectangle {
-                            radius: theme.radius
-                            color: retryButton.down ? Qt.darker(theme.accent, 1.15) : theme.accent
+                            radius: root.cornerRadius
+                            color: retryButton.down ? root.accentPressedColor : root.accentColor
                         }
                         contentItem: Label {
                             text: retryButton.text
                             font: retryButton.font
-                            color: theme.accentForeground
+                            color: "#FFFFFF"
                             horizontalAlignment: Text.AlignHCenter
                             verticalAlignment: Text.AlignVCenter
                         }
@@ -237,8 +257,8 @@ Item {
         Rectangle {
             Layout.fillWidth: true
             implicitHeight: 46
-            color: theme.background
-            border.color: theme.colors.selection
+            color: root.panelColor
+            border.color: root.borderColor
             border.width: 1
 
             RowLayout {
@@ -251,7 +271,7 @@ Item {
                     Layout.fillWidth: true
                     text: root.statusText
                     font.pixelSize: 11
-                    color: theme.colors.muted
+                    color: root.mutedColor
                     elide: Text.ElideRight
                 }
                 Button {
@@ -263,7 +283,7 @@ Item {
                     contentItem: Label {
                         text: parent.text
                         font: parent.font
-                        color: theme.foreground
+                        color: root.textColor
                         horizontalAlignment: Text.AlignHCenter
                         verticalAlignment: Text.AlignVCenter
                     }

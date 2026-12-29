@@ -8,4 +8,34 @@ else
   APP_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 fi
 export LD_LIBRARY_PATH="$APP_DIR/usr/lib:$APP_DIR/usr/bin${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+# Qt WebEngine is bundled with the app; point Chromium at its runtime files so
+# the human check works even when the host has no Qt WebEngine installed.
+export QTWEBENGINEPROCESS_PATH="${QTWEBENGINEPROCESS_PATH:-$APP_DIR/usr/libexec/QtWebEngineProcess}"
+export QTWEBENGINE_RESOURCES_PATH="${QTWEBENGINE_RESOURCES_PATH:-$APP_DIR/usr/resources}"
+export QTWEBENGINE_LOCALES_PATH="${QTWEBENGINE_LOCALES_PATH:-$APP_DIR/usr/translations/qtwebengine_locales}"
+
+# Chromium's sandbox needs unprivileged user namespaces. Some distributions
+# restrict them (for example Ubuntu 24.04+ AppArmor), and root cannot use the
+# sandbox either; fall back to a non-sandboxed renderer for the bundled
+# human-check view instead of letting QtWebEngine fail to start.
+if [ -z "${QTWEBENGINE_DISABLE_SANDBOX+x}" ]; then
+  sandbox_ok=1
+  if [ "$(id -u 2>/dev/null || echo 0)" = "0" ]; then
+    sandbox_ok=0
+  elif [ -r /proc/sys/user/max_user_namespaces ] \
+    && [ "$(cat /proc/sys/user/max_user_namespaces 2>/dev/null || echo 0)" = "0" ]; then
+    sandbox_ok=0
+  elif [ -r /proc/sys/kernel/unprivileged_userns_clone ] \
+    && [ "$(cat /proc/sys/kernel/unprivileged_userns_clone 2>/dev/null || echo 0)" = "0" ]; then
+    sandbox_ok=0
+  elif [ -r /proc/sys/kernel/apparmor_restrict_unprivileged_userns ] \
+    && [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)" != "0" ]; then
+    sandbox_ok=0
+  elif command -v unshare >/dev/null 2>&1 && ! unshare -Ur true >/dev/null 2>&1; then
+    sandbox_ok=0
+  fi
+  if [ "$sandbox_ok" != 1 ]; then
+    export QTWEBENGINE_DISABLE_SANDBOX=1
+  fi
+fi
 exec "$APP_DIR/usr/bin/zoneblade" "$@"

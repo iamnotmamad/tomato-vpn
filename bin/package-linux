@@ -204,6 +204,37 @@ if [ "${#stub_names[@]}" -gt 0 ]; then
     fi
   done
 fi
+# Fail loudly if Qt WebEngine was not deployed: the embedded human check
+# depends on it and a package without it cannot register devices.
+webengine_files=(
+  usr/lib/libQt6WebEngineCore.so.6
+  usr/lib/libQt6WebEngineQuick.so.6
+  usr/lib/libQt6WebEngineQuickDelegatesQml.so.6
+  usr/lib/libQt6WebChannel.so.6
+  usr/lib/libQt6WebChannelQuick.so.6
+  usr/lib/libQt6Positioning.so.6
+  usr/libexec/QtWebEngineProcess
+  usr/resources/qtwebengine_resources.pak
+  usr/resources/qtwebengine_resources_100p.pak
+  usr/resources/qtwebengine_resources_200p.pak
+  usr/resources/qtwebengine_devtools_resources.pak
+  usr/resources/v8_context_snapshot.bin
+  usr/translations/qtwebengine_locales/en-US.pak
+  usr/qml/QtWebEngine/qmldir
+  usr/qml/QtWebChannel/qmldir
+)
+missing_webengine=0
+for file in "${webengine_files[@]}"; do
+  if [ ! -e "$appdir/$file" ]; then
+    echo "error: Qt WebEngine bundle is missing $file" >&2
+    missing_webengine=1
+  fi
+done
+if [ "$missing_webengine" != 0 ]; then
+  echo "error: refusing to package a Linux build without the bundled human-check WebView." >&2
+  exit 1
+fi
+
 # Convenience entry point in the portable tarball; AppImage runs AppRun directly.
 ln -sfn AppRun "$appdir/zoneblade"
 
