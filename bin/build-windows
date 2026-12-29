@@ -117,7 +117,7 @@ fi
 mkdir -p "$dist"
 cp -f "$exe" "$dist/zoneblade.exe"
 if [ -n "${ZONEBLADE_SINGBOX_DIR:-}" ]; then
-  for file in sing-box.exe libcronet.dll wintun.dll LICENSE; do
+  for file in sing-box.exe libcronet.dll LICENSE; do
     if [ ! -f "$ZONEBLADE_SINGBOX_DIR/$file" ]; then
       echo "error: $ZONEBLADE_SINGBOX_DIR/$file was not found." >&2
       exit 1
