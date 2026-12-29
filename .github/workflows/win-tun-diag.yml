@@ -1,0 +1,89 @@
+name: WinTunDiag
+
+on:
+  push:
+    branches: [diag/win-tun]
+
+permissions:
+  contents: read
+
+jobs:
+  diag:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download sing-box 1.14.12
+        run: |
+          $version = '1.14.12'
+          $archive = Join-Path $env:RUNNER_TEMP "sing-box-$version-windows-amd64.zip"
+          $dest = Join-Path $env:RUNNER_TEMP "sing-box-$version"
+          $url = "https://github.com/SagerNet/sing-box/releases/download/v$version/sing-box-$version-windows-amd64.zip"
+          Invoke-WebRequest -Uri $url -OutFile $archive
+          Expand-Archive -Path $archive -DestinationPath $dest -Force
+          $dir = Get-ChildItem $dest -Directory | Select-Object -First 1
+          Write-Output "SINGBOX_DIR=$($dir.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          & (Join-Path $dir.FullName 'sing-box.exe') version
+
+      - name: Identity and elevation
+        run: |
+          whoami
+          whoami /groups | Select-String -Pattern 'S-1-16|Administrators|High Mandatory|Medium Mandatory'
+          $id = [Security.Principal.WindowsIdentity]::GetCurrent()
+          $p = New-Object Security.Principal.WindowsPrincipal($id)
+          "IsAdmin=$($p.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))"
+
+      - name: Test helper wait and exit code
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'helper-test'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $bin = Join-Path $dir 'fake-exit.exe'
+          Copy-Item (Join-Path $env:SINGBOX_DIR 'sing-box.exe') $bin
+          # use cmd.exe as a quick child with exit code 7
+          $configPath = Join-Path $dir 'config.json'
+          $pidFile = Join-Path $dir 'child.pid'
+          $script = @"
+          `$ErrorActionPreference = 'Stop'; `$arguments = '/c exit 7'; `$process = Start-Process -FilePath 'cmd.exe' -ArgumentList `$arguments -WorkingDirectory '$dir' -Verb RunAs -WindowStyle Hidden -PassThru; `$process.Id | Out-File -Encoding ascii '$pidFile'; `$process.WaitForExit(); exit `$process.ExitCode
+          "@
+          $helper = Join-Path $dir 'helper.ps1'
+          Set-Content -Path $helper -Value $script -Encoding ascii
+          $p = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File',$helper) -NoNewWindow -Wait -PassThru -RedirectStandardOutput (Join-Path $dir 'out.txt') -RedirectStandardError (Join-Path $dir 'err.txt')
+          "helper rc=$($p.ExitCode)"
+          "pidfile=$(Get-Content $pidFile -ErrorAction SilentlyContinue)"
+          "stdout=$(Get-Content (Join-Path $dir 'out.txt') -Raw -ErrorAction SilentlyContinue)"
+          "stderr=$(Get-Content (Join-Path $dir 'err.txt') -Raw -ErrorAction SilentlyContinue)"
+
+      - name: Test TUN config startup
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'tun-test'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $config = @'
+          {
+            "log": {"level": "debug", "timestamp": true},
+            "inbounds": [{"type":"tun","tag":"tun-in","address":["172.31.255.1/30"],"auto_route":true,"strict_route":true,"mtu":1500,"stack":"gvisor"}],
+            "outbounds": [{"type":"direct","tag":"direct"}],
+            "route": {"auto_detect_interface": true, "rules": [{"action":"sniff"},{"protocol":"dns","action":"hijack-dns"},{"ip_is_private":true,"outbound":"direct"}], "final":"direct"}
+          }
+          '@
+          $configPath = Join-Path $dir 'tun.json'
+          Set-Content -Path $configPath -Value $config -Encoding ascii
+          $logPath = Join-Path $dir 'sing-box.log'
+          $errPath = Join-Path $dir 'sing-box.err'
+          $bin = Join-Path $env:SINGBOX_DIR 'sing-box.exe'
+          "config: $configPath"
+          & $bin check -c $configPath
+          "check rc=$LASTEXITCODE"
+          $p = Start-Process -FilePath $bin -ArgumentList @('run','-c',('"' + $configPath + '"')) -WorkingDirectory (Split-Path -Parent $bin) -NoNewWindow -PassThru -RedirectStandardOutput $logPath -RedirectStandardError $errPath
+          Start-Sleep -Seconds 8
+          "hasExited=$($p.HasExited) exitCode=$(if ($p.HasExited) { $p.ExitCode } else { 'running' })"
+          if (-not $p.HasExited) {
+            try { $r = Invoke-WebRequest -Uri 'http://127.0.0.1:19090/version' -UseBasicParsing -TimeoutSec 3; "api=$($r.StatusCode) $($r.Content)" } catch { "api error: $_" }
+            Get-NetAdapter | Format-Table -AutoSize | Out-String | Write-Output
+            Stop-Process -Id $p.Id -Force
+          }
+          "--- stdout ---"; Get-Content $logPath -Raw -ErrorAction SilentlyContinue
+          "--- stderr ---"; Get-Content $errPath -Raw -ErrorAction SilentlyContinue
+          Get-Process sing-box -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
