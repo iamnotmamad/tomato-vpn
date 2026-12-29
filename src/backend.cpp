@@ -1722,7 +1722,7 @@ void Backend::requestExitCheck(quint64 seq) {
         } else {
             setError(QString());
             setStatus(m_exitIp.isEmpty() ? "connecting" : "connected",
-                      tr("Connecting to %1…").arg(zb::countryName(m_country)));
+                      tr("Connected through %1").arg(zb::countryName(m_country)));
         }
         emit statusChanged();
     });
