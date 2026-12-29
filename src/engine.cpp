@@ -334,13 +334,19 @@ bool Engine::start(const QString &binary, const QString &configPath, int apiPort
         // Start-Process joins -ArgumentList with spaces, so quote the config
         // path explicitly; both the helper PowerShell (CREATE_NO_WINDOW) and
         // the elevated sing-box console (-WindowStyle Hidden) stay hidden.
+        // The helper stays alive for the lifetime of sing-box and mirrors its
+        // exit code. Without the wait it exits with code 0 as soon as UAC is
+        // granted, which the engine would otherwise mistake for sing-box
+        // exiting before it became ready.
         const QString script =
             QStringLiteral("$ErrorActionPreference = 'Stop'; "
                            "$arguments = 'run -c \"' + %1 + '\"'; "
                            "$process = Start-Process -FilePath %2 -ArgumentList $arguments "
                            "-WorkingDirectory (Split-Path -Parent %2) -Verb RunAs "
                            "-WindowStyle Hidden -PassThru; "
-                           "$process.Id | Out-File -Encoding ascii %3")
+                           "$process.Id | Out-File -Encoding ascii %3; "
+                           "$process.WaitForExit(); "
+                           "exit $process.ExitCode")
                 .arg(powerShellQuote(configPath), powerShellQuote(binary), powerShellQuote(pidFile));
         m_process->start("powershell", {"-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script});
 #elif defined(Q_OS_MACOS)

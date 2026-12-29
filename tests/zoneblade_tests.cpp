@@ -2958,6 +2958,212 @@ private slots:
         else
             qputenv("TOMATO_UPDATE_API_URL", oldUrl);
     }
+
+    void updateManagerResolvesReleasePageWithoutApi() {
+        QTemporaryDir data;
+        QVERIFY(data.isValid());
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        const QByteArray payload("release-page-package-bytes");
+        const QString digest = QString::fromLatin1(
+            QCryptographicHash::hash(payload, QCryptographicHash::Sha256).toHex());
+        const QByteArray sums = (digest + "  TomatoVPN-99.2.3-linux-x64.tar.gz\n").toUtf8();
+
+        connect(&server, &QTcpServer::newConnection, this, [&] {
+            while (QTcpSocket *socket = server.nextPendingConnection()) {
+                auto buffer = std::make_shared<QByteArray>();
+                auto handled = std::make_shared<bool>(false);
+                connect(socket, &QTcpSocket::readyRead, this, [socket, buffer, handled, payload, sums] {
+                    buffer->append(socket->readAll());
+                    if (!buffer->contains("\r\n\r\n") || *handled)
+                        return;
+                    *handled = true;
+                    const QByteArray firstLine = buffer->split('\n').value(0);
+                    QByteArray response;
+                    if (firstLine.contains("/releases/latest")) {
+                        response = "HTTP/1.1 302 Found\r\n"
+                                   "Location: /iamnotmamad/tomato-vpn/releases/tag/v99.2.3\r\n"
+                                   "Content-Length: 0\r\nConnection: close\r\n\r\n";
+                    } else if (firstLine.contains("/SHA256SUMS")) {
+                        response = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: "
+                                   + QByteArray::number(sums.size()) + "\r\nConnection: close\r\n\r\n" + sums;
+                    } else if (firstLine.contains("/releases/download/")) {
+                        response = "HTTP/1.1 302 Found\r\n"
+                                   "Location: /cdn/package\r\n"
+                                   "Content-Length: 0\r\nConnection: close\r\n\r\n";
+                    } else if (firstLine.contains("/cdn/package")) {
+                        response = "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n"
+                                   "Content-Length: " + QByteArray::number(payload.size())
+                                   + "\r\nConnection: close\r\n\r\n" + payload;
+                    } else {
+                        response = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                    }
+                    socket->write(response);
+                    socket->flush();
+                    socket->disconnectFromHost();
+                });
+                connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+            }
+        });
+
+        const QByteArray oldApi = qgetenv("TOMATO_UPDATE_API_URL");
+        const QByteArray oldReleases = qgetenv("TOMATO_UPDATE_RELEASES_URL");
+        qunsetenv("TOMATO_UPDATE_API_URL");
+        qputenv("TOMATO_UPDATE_RELEASES_URL",
+                QString("http://127.0.0.1:%1/iamnotmamad/tomato-vpn/releases/latest")
+                    .arg(server.serverPort()).toUtf8());
+        {
+            UpdateManager updates;
+            updates.setDownloadDirectory(data.path());
+            updates.checkForUpdates();
+            QTRY_COMPARE_WITH_TIMEOUT(updates.status(), QString("ready"), 5000);
+            QCOMPARE(updates.latestVersion(), QString("99.2.3"));
+            QVERIFY(updates.error().isEmpty());
+            QCOMPARE(updates.progress(), 100);
+            QCOMPARE(contents(data.filePath("TomatoVPN-99.2.3-linux-x64.tar.gz")), payload);
+        }
+        if (oldApi.isEmpty())
+            qunsetenv("TOMATO_UPDATE_API_URL");
+        else
+            qputenv("TOMATO_UPDATE_API_URL", oldApi);
+        if (oldReleases.isEmpty())
+            qunsetenv("TOMATO_UPDATE_RELEASES_URL");
+        else
+            qputenv("TOMATO_UPDATE_RELEASES_URL", oldReleases);
+    }
+
+    void updateManagerReplacesPartialWhenRedirectedServerIgnoresRange() {
+        QTemporaryDir data;
+        QVERIFY(data.isValid());
+        QByteArray payload;
+        payload.reserve(128 * 1024);
+        for (int i = 0; i < 128 * 1024; ++i)
+            payload.append(static_cast<char>((i * 37 + 11) & 0xff));
+        const QByteArray digest = "sha256:" + QCryptographicHash::hash(payload, QCryptographicHash::Sha256).toHex();
+        const QString assetName = "TomatoVPN-99.1.2-linux-x64.tar.gz";
+
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        const QString assetUrl = QString("http://127.0.0.1:%1/download/package").arg(server.serverPort());
+        const QByteArray apiBody = QJsonDocument(QJsonObject{
+            {"tag_name", "v99.1.2"},
+            {"assets", QJsonArray{QJsonObject{
+                 {"name", assetName},
+                 {"browser_download_url", assetUrl},
+                 {"size", payload.size()},
+                 {"digest", QString::fromLatin1(digest)},
+             }}},
+        }).toJson(QJsonDocument::Compact);
+
+        connect(&server, &QTcpServer::newConnection, this, [&] {
+            while (QTcpSocket *socket = server.nextPendingConnection()) {
+                auto buffer = std::make_shared<QByteArray>();
+                auto handled = std::make_shared<bool>(false);
+                connect(socket, &QTcpSocket::readyRead, this, [socket, buffer, handled, apiBody, payload] {
+                    buffer->append(socket->readAll());
+                    if (!buffer->contains("\r\n\r\n") || *handled)
+                        return;
+                    *handled = true;
+                    const QByteArray firstLine = buffer->split('\n').value(0);
+                    QByteArray response;
+                    if (firstLine.contains("/download/package")) {
+                        response = "HTTP/1.1 302 Found\r\n"
+                                   "Location: /cdn/asset\r\n"
+                                   "Content-Length: 0\r\nConnection: close\r\n\r\n";
+                    } else if (firstLine.contains("/cdn/asset")) {
+                        // Deliberately ignore Range and return the whole file.
+                        response = "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n"
+                                   "Content-Length: " + QByteArray::number(payload.size())
+                                   + "\r\nConnection: close\r\n\r\n" + payload;
+                    } else {
+                        response = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                                   "Content-Length: " + QByteArray::number(apiBody.size())
+                                   + "\r\nConnection: close\r\n\r\n" + apiBody;
+                    }
+                    socket->write(response);
+                    socket->flush();
+                    socket->disconnectFromHost();
+                });
+                connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+            }
+        });
+
+        QVERIFY(write(data.filePath(assetName + ".part"), payload.left(60000)));
+        const QByteArray oldUrl = qgetenv("TOMATO_UPDATE_API_URL");
+        const QByteArray oldReleases = qgetenv("TOMATO_UPDATE_RELEASES_URL");
+        qunsetenv("TOMATO_UPDATE_RELEASES_URL");
+        qputenv("TOMATO_UPDATE_API_URL",
+                QString("http://127.0.0.1:%1/releases/latest").arg(server.serverPort()).toUtf8());
+        {
+            UpdateManager updates;
+            updates.setDownloadDirectory(data.path());
+            updates.checkForUpdates();
+            QTRY_COMPARE_WITH_TIMEOUT(updates.status(), QString("ready"), 5000);
+            QVERIFY2(updates.error().isEmpty(), qPrintable(updates.error()));
+            QCOMPARE(updates.progress(), 100);
+            QCOMPARE(contents(data.filePath(assetName)), payload);
+        }
+        if (oldUrl.isEmpty())
+            qunsetenv("TOMATO_UPDATE_API_URL");
+        else
+            qputenv("TOMATO_UPDATE_API_URL", oldUrl);
+        if (oldReleases.isEmpty())
+            qunsetenv("TOMATO_UPDATE_RELEASES_URL");
+        else
+            qputenv("TOMATO_UPDATE_RELEASES_URL", oldReleases);
+    }
+
+    void updateManagerFallsBackToApiWhenReleasePageFails() {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        const QByteArray apiBody = QJsonDocument(QJsonObject{
+            {"tag_name", "v0.0.1"},
+            {"assets", QJsonArray{}},
+        }).toJson(QJsonDocument::Compact);
+        connect(&server, &QTcpServer::newConnection, this, [&] {
+            while (QTcpSocket *socket = server.nextPendingConnection()) {
+                auto buffer = std::make_shared<QByteArray>();
+                connect(socket, &QTcpSocket::readyRead, this, [socket, buffer, apiBody] {
+                    buffer->append(socket->readAll());
+                    if (!buffer->contains("\r\n\r\n"))
+                        return;
+                    const QByteArray response = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                                                "Content-Length: " + QByteArray::number(apiBody.size())
+                                                + "\r\nConnection: close\r\n\r\n" + apiBody;
+                    socket->write(response);
+                    socket->flush();
+                    socket->disconnectFromHost();
+                });
+                connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+            }
+        });
+        QTcpServer dead;
+        QVERIFY(dead.listen(QHostAddress::LocalHost, 0));
+        const quint16 deadPort = dead.serverPort();
+        dead.close();
+
+        const QByteArray oldApi = qgetenv("TOMATO_UPDATE_API_URL");
+        const QByteArray oldReleases = qgetenv("TOMATO_UPDATE_RELEASES_URL");
+        qputenv("TOMATO_UPDATE_RELEASES_URL",
+                QString("http://127.0.0.1:%1/iamnotmamad/tomato-vpn/releases/latest").arg(deadPort).toUtf8());
+        qputenv("TOMATO_UPDATE_API_URL",
+                QString("http://127.0.0.1:%1/releases/latest").arg(server.serverPort()).toUtf8());
+        {
+            UpdateManager updates;
+            updates.checkForUpdates();
+            QTRY_COMPARE_WITH_TIMEOUT(updates.status(), QString("latest"), 5000);
+            QCOMPARE(updates.latestVersion(), QString("0.0.1"));
+            QVERIFY(updates.error().isEmpty());
+        }
+        if (oldApi.isEmpty())
+            qunsetenv("TOMATO_UPDATE_API_URL");
+        else
+            qputenv("TOMATO_UPDATE_API_URL", oldApi);
+        if (oldReleases.isEmpty())
+            qunsetenv("TOMATO_UPDATE_RELEASES_URL");
+        else
+            qputenv("TOMATO_UPDATE_RELEASES_URL", oldReleases);
+    }
 };
 
 QTEST_MAIN(ZoneBladeTests)

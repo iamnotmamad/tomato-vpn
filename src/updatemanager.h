@@ -56,6 +56,11 @@ private:
     void fail(const QString &message);
     void startCheckRequest(bool silent, bool viaUpstream);
     void finishCheck(QNetworkReply *reply, bool silent, bool viaUpstream);
+    void startReleaseLookup(bool silent, bool viaUpstream);
+    void finishReleaseLookup(QNetworkReply *reply, bool silent, bool viaUpstream);
+    void startChecksumsRequest(const QString &tag, bool silent, bool viaUpstream);
+    void finishChecksumsRequest(QNetworkReply *reply, const QString &tag, bool silent, bool viaUpstream);
+    void finishAvailableRelease();
     void startDownload(bool viaUpstream);
     void handleDownloadHeaders(QNetworkReply *reply);
     void finishDownload(QNetworkReply *reply, bool viaUpstream);
@@ -86,6 +91,7 @@ private:
     qint64 m_progressEmitBytes = 0;
     bool m_downloadRangeRequested = false;
     bool m_downloadHeadersChecked = false;
+    int m_downloadStatus = 0;
     int m_progress = 0;
     bool m_available = false;
 };

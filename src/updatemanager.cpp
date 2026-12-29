@@ -47,6 +47,85 @@ QString repoSlug() {
     return qEnvironmentVariable("TOMATO_GITHUB_REPO", QStringLiteral("iamnotmamad/tomato-vpn"));
 }
 
+QString updateApiUrl() {
+    const QString override = qEnvironmentVariable("TOMATO_UPDATE_API_URL");
+    if (!override.isEmpty())
+        return override;
+    return QStringLiteral("https://api.github.com/repos/%1/releases/latest").arg(repoSlug());
+}
+
+QString releasesPageUrl() {
+    const QString override = qEnvironmentVariable("TOMATO_UPDATE_RELEASES_URL");
+    if (!override.isEmpty())
+        return override;
+    return QStringLiteral("https://github.com/%1/releases/latest").arg(repoSlug());
+}
+
+QString releasesBaseUrl() {
+    const QString page = releasesPageUrl();
+    static const QString suffix = QStringLiteral("/releases/latest");
+    if (page.endsWith(suffix, Qt::CaseInsensitive))
+        return page.left(page.size() - suffix.size());
+    const QUrl url(page);
+    if (url.isValid())
+        return url.scheme() + QStringLiteral("://") + url.authority();
+    return QStringLiteral("https://github.com/%1").arg(repoSlug());
+}
+
+bool apiFallbackAllowed() {
+    // An explicit releases-page override is used by tests to isolate the
+    // fallback; only use the API there when it is overridden too.
+    return qEnvironmentVariable("TOMATO_UPDATE_RELEASES_URL").isEmpty()
+           || !qEnvironmentVariable("TOMATO_UPDATE_API_URL").isEmpty();
+}
+
+QString releaseTagFromUrl(const QUrl &url) {
+    const QString path = url.path();
+    const QString marker = QStringLiteral("/releases/tag/");
+    const int at = path.lastIndexOf(marker);
+    if (at < 0)
+        return {};
+    QString tag = path.mid(at + marker.size());
+    while (tag.endsWith('/'))
+        tag.chop(1);
+    return QUrl::fromPercentEncoding(tag.toUtf8());
+}
+
+QString releaseAssetNameFor(const QString &platform, const QString &version) {
+    if (platform == "windows")
+        return QStringLiteral("TomatoVPN-Setup-%1.exe").arg(version);
+    if (platform == "linux-appimage")
+        return QStringLiteral("TomatoVPN-%1-linux-x64.AppImage").arg(version);
+    if (platform == "linux")
+        return QStringLiteral("TomatoVPN-%1-linux-x64.tar.gz").arg(version);
+    return {};
+}
+
+QString checksumForAsset(const QByteArray &sums, const QString &assetName) {
+    const QStringList lines = QString::fromUtf8(sums).split('\n');
+    for (const QString &line : lines) {
+        const QString trimmed = line.trimmed();
+        if (trimmed.size() < 66)
+            continue;
+        const QString hash = trimmed.left(64);
+        bool valid = true;
+        for (const QChar c : hash) {
+            if (!c.isDigit() && (c.toLower() < QLatin1Char('a') || c.toLower() > QLatin1Char('f'))) {
+                valid = false;
+                break;
+            }
+        }
+        if (!valid)
+            continue;
+        QString name = trimmed.mid(64).trimmed();
+        if (name.startsWith('*'))
+            name.remove(0, 1);
+        if (name == assetName)
+            return hash.toLower();
+    }
+    return {};
+}
+
 bool retryDirectAfterProxyError(QNetworkReply::NetworkError error) {
     switch (error) {
     case QNetworkReply::ConnectionRefusedError:
@@ -235,6 +314,7 @@ void UpdateManager::resetDownloadState() {
     m_progressEmitBytes = 0;
     m_downloadRangeRequested = false;
     m_downloadHeadersChecked = false;
+    m_downloadStatus = 0;
 }
 
 void UpdateManager::checkForUpdates(bool silent) {
@@ -258,14 +338,179 @@ void UpdateManager::checkForUpdates(bool silent) {
     m_downloadPath.clear();
     m_status = "checking";
     emit changed();
-    startCheckRequest(silent, m_useUpstream);
+    if (!qEnvironmentVariable("TOMATO_UPDATE_API_URL").isEmpty()
+        && qEnvironmentVariable("TOMATO_UPDATE_RELEASES_URL").isEmpty()) {
+        startCheckRequest(silent, m_useUpstream);
+    } else {
+        // Resolve the latest release from github.com instead of the API first:
+        // GitHub's unauthenticated API rate limit is shared per IP, and some
+        // networks block api.github.com while github.com remains reachable.
+        startReleaseLookup(silent, m_useUpstream);
+    }
+}
+
+void UpdateManager::startReleaseLookup(bool silent, bool viaUpstream) {
+    QNetworkRequest request{QUrl(releasesPageUrl())};
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+    request.setRawHeader("User-Agent", QByteArrayLiteral("TomatoVPN-Desktop/") + ZONEBLADE_VERSION);
+    request.setRawHeader("Accept", "text/html,application/xhtml+xml");
+    request.setTransferTimeout(15000);
+    QNetworkReply *reply = (viaUpstream ? m_upstreamManager : m_manager).get(request);
+    m_checkReply = reply;
+    connect(reply, &QNetworkReply::finished, this,
+            [this, reply, silent, viaUpstream] { finishReleaseLookup(reply, silent, viaUpstream); });
+}
+
+void UpdateManager::finishReleaseLookup(QNetworkReply *reply, bool silent, bool viaUpstream) {
+    if (m_checkReply == reply)
+        m_checkReply = nullptr;
+    if (reply->isOpen())
+        reply->readAll();
+    const int httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    const QNetworkReply::NetworkError networkError = reply->error();
+    const QString networkMessage = reply->errorString();
+    const QString location = QString::fromLatin1(reply->rawHeader("Location")).trimmed();
+    const QUrl requestUrl = reply->url();
+
+    if (viaUpstream && networkError != QNetworkReply::NoError && httpStatus == 0
+        && retryDirectAfterProxyError(networkError)) {
+        reply->deleteLater();
+        m_upstreamManager.clearConnectionCache();
+        startReleaseLookup(silent, false);
+        return;
+    }
+    const bool redirect = httpStatus >= 300 && httpStatus < 400;
+    const bool ok = networkError == QNetworkReply::NoError
+                    && ((redirect && !location.isEmpty()) || (httpStatus >= 200 && httpStatus < 300));
+    QString tagRef;
+    if (ok) {
+        if (!location.isEmpty()) {
+            QUrl target(location);
+            if (target.isRelative())
+                target = requestUrl.resolved(target);
+            tagRef = releaseTagFromUrl(target);
+        }
+        if (tagRef.isEmpty())
+            tagRef = releaseTagFromUrl(requestUrl);
+    }
+    reply->deleteLater();
+
+    const auto failCheck = [&](const QString &message) {
+        if (silent) {
+            qWarning().noquote() << "Tomato VPN update check failed:" << message;
+            m_status = "idle";
+            m_error.clear();
+            emit changed();
+            return;
+        }
+        fail(message);
+    };
+    const auto fallbackOrFail = [&](const QString &message) {
+        (viaUpstream ? m_upstreamManager : m_manager).clearConnectionCache();
+        if (apiFallbackAllowed()) {
+            startCheckRequest(silent, viaUpstream);
+            return;
+        }
+        failCheck(message);
+    };
+
+    if (!ok || tagRef.isEmpty()) {
+        fallbackOrFail(networkMessage.isEmpty() || networkError == QNetworkReply::NoError
+                           ? tr("The update server returned an invalid response.")
+                           : networkMessage);
+        return;
+    }
+    const QString tag = cleanVersion(tagRef);
+    if (versionParts(tag).isEmpty()) {
+        fallbackOrFail(tr("The update server returned an invalid response."));
+        return;
+    }
+    m_latestVersion = tag;
+    if (!isNewerVersion(m_latestVersion, currentVersion())) {
+        m_available = false;
+        setStatus("latest");
+        return;
+    }
+    m_available = true;
+    const QString assetName = releaseAssetNameFor(platformKey(), m_latestVersion);
+    if (assetName.isEmpty()) {
+        failCheck(tr("No update package was found for this platform."));
+        return;
+    }
+    m_assetName = assetName;
+    const QString encodedTag = QString::fromLatin1(QUrl::toPercentEncoding(tagRef));
+    const QString encodedAsset = QString::fromLatin1(QUrl::toPercentEncoding(m_assetName));
+    m_assetUrl = releasesBaseUrl() + QStringLiteral("/releases/download/") + encodedTag + '/'
+                 + encodedAsset;
+    m_assetDigest.clear();
+    m_assetSize = 0;
+    startChecksumsRequest(tagRef, silent, viaUpstream);
+}
+
+void UpdateManager::startChecksumsRequest(const QString &tag, bool silent, bool viaUpstream) {
+    const QString encodedTag = QString::fromLatin1(QUrl::toPercentEncoding(tag));
+    const QUrl url(releasesBaseUrl() + QStringLiteral("/releases/download/") + encodedTag
+                   + QStringLiteral("/SHA256SUMS"));
+    QNetworkRequest request{url};
+    request.setRawHeader("User-Agent", QByteArrayLiteral("TomatoVPN-Desktop/") + ZONEBLADE_VERSION);
+    request.setTransferTimeout(20000);
+    QNetworkReply *reply = (viaUpstream ? m_upstreamManager : m_manager).get(request);
+    m_checkReply = reply;
+    connect(reply, &QNetworkReply::finished, this, [this, reply, tag, silent, viaUpstream] {
+        finishChecksumsRequest(reply, tag, silent, viaUpstream);
+    });
+}
+
+void UpdateManager::finishChecksumsRequest(QNetworkReply *reply, const QString &tag, bool silent, bool viaUpstream) {
+    if (m_checkReply == reply)
+        m_checkReply = nullptr;
+    const QByteArray body = reply->isOpen() ? reply->readAll() : QByteArray();
+    const int httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    const QNetworkReply::NetworkError networkError = reply->error();
+    const QString networkMessage = reply->errorString();
+
+    if (viaUpstream && networkError != QNetworkReply::NoError && httpStatus == 0
+        && retryDirectAfterProxyError(networkError)) {
+        reply->deleteLater();
+        m_upstreamManager.clearConnectionCache();
+        startChecksumsRequest(tag, silent, false);
+        return;
+    }
+    reply->deleteLater();
+
+    const auto fallbackOrFail = [&](const QString &message) {
+        (viaUpstream ? m_upstreamManager : m_manager).clearConnectionCache();
+        if (apiFallbackAllowed()) {
+            startCheckRequest(silent, viaUpstream);
+            return;
+        }
+        if (silent) {
+            qWarning().noquote() << "Tomato VPN update check failed:" << message;
+            m_status = "idle";
+            m_error.clear();
+            emit changed();
+            return;
+        }
+        fail(message);
+    };
+
+    if (networkError != QNetworkReply::NoError || (httpStatus != 0 && httpStatus != 200)) {
+        fallbackOrFail(networkError != QNetworkReply::NoError
+                           ? networkMessage
+                           : tr("The update server returned an invalid response."));
+        return;
+    }
+    const QString checksum = checksumForAsset(body, m_assetName);
+    if (checksum.isEmpty()) {
+        fallbackOrFail(tr("The update server returned an invalid response."));
+        return;
+    }
+    m_assetDigest = QStringLiteral("sha256:") + checksum;
+    finishAvailableRelease();
 }
 
 void UpdateManager::startCheckRequest(bool silent, bool viaUpstream) {
-    QString api = qEnvironmentVariable("TOMATO_UPDATE_API_URL");
-    if (api.isEmpty())
-        api = QStringLiteral("https://api.github.com/repos/%1/releases/latest").arg(repoSlug());
-    QNetworkRequest request{QUrl(api)};
+    QNetworkRequest request{QUrl(updateApiUrl())};
     request.setRawHeader("User-Agent", QByteArrayLiteral("TomatoVPN-Desktop/") + ZONEBLADE_VERSION);
     request.setRawHeader("Accept", "application/vnd.github+json");
     request.setTransferTimeout(20000);
@@ -292,27 +537,31 @@ void UpdateManager::finishCheck(QNetworkReply *reply, bool silent, bool viaUpstr
     }
     reply->deleteLater();
 
-    if (networkError != QNetworkReply::NoError || (httpStatus != 0 && (httpStatus < 200 || httpStatus >= 300))) {
-        (viaUpstream ? m_upstreamManager : m_manager).clearConnectionCache();
+    const auto failCheck = [&](const QString &message) {
         if (silent) {
-            qWarning().noquote() << "Tomato VPN update check failed:" << networkMessage;
+            qWarning().noquote() << "Tomato VPN update check failed:" << message;
             m_status = "idle";
             m_error.clear();
             emit changed();
             return;
         }
-        fail(networkMessage.isEmpty() ? tr("The update server could not be reached.") : networkMessage);
+        fail(message);
+    };
+
+    if (networkError != QNetworkReply::NoError || (httpStatus != 0 && (httpStatus < 200 || httpStatus >= 300))) {
+        (viaUpstream ? m_upstreamManager : m_manager).clearConnectionCache();
+        failCheck(networkMessage.isEmpty() ? tr("The update server could not be reached.") : networkMessage);
         return;
     }
     const QJsonDocument document = QJsonDocument::fromJson(body);
     if (!document.isObject()) {
-        fail(tr("The update server returned an invalid response."));
+        failCheck(tr("The update server returned an invalid response."));
         return;
     }
     const QJsonObject object = document.object();
     const QString tag = cleanVersion(object.value("tag_name").toString());
     if (versionParts(tag).isEmpty()) {
-        fail(tr("The update server returned an invalid response."));
+        failCheck(tr("The update server returned an invalid response."));
         return;
     }
     m_latestVersion = tag;
@@ -325,7 +574,7 @@ void UpdateManager::finishCheck(QNetworkReply *reply, bool silent, bool viaUpstr
     const QJsonArray assets = object.value("assets").toArray();
     const QString assetName = selectAssetName(assets);
     if (assetName.isEmpty()) {
-        fail(tr("No update package was found for this platform."));
+        failCheck(tr("No update package was found for this platform."));
         return;
     }
     m_assetName = QFileInfo(assetName).fileName();
@@ -341,9 +590,13 @@ void UpdateManager::finishCheck(QNetworkReply *reply, bool silent, bool viaUpstr
         break;
     }
     if (m_assetUrl.isEmpty()) {
-        fail(tr("No update package was found for this platform."));
+        failCheck(tr("No update package was found for this platform."));
         return;
     }
+    finishAvailableRelease();
+}
+
+void UpdateManager::finishAvailableRelease() {
     const QString directory = downloadDirectory();
     const QString cached = QDir(directory).filePath(m_assetName);
     const QString part = partPath();
@@ -444,6 +697,7 @@ void UpdateManager::startDownload(bool viaUpstream) {
         }
     }
     m_downloadHeadersChecked = false;
+    m_downloadStatus = 0;
 
     QNetworkRequest request{QUrl(m_assetUrl)};
     request.setRawHeader("User-Agent", QByteArrayLiteral("TomatoVPN-Desktop/") + ZONEBLADE_VERSION);
@@ -486,17 +740,22 @@ void UpdateManager::startDownload(bool viaUpstream) {
 }
 
 void UpdateManager::handleDownloadHeaders(QNetworkReply *reply) {
-    if (m_downloadHeadersChecked)
-        return;
     const int httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-    if (httpStatus == 0)
+    // GitHub release downloads redirect from github.com to a CDN host. Do not
+    // mark the headers handled on the intermediate 3xx response, or the final
+    // Content-Length / ignored-Range response would never be processed.
+    if (httpStatus == 0 || (httpStatus >= 300 && httpStatus < 400))
+        return;
+    if (m_downloadHeadersChecked && m_downloadStatus == httpStatus)
         return;
     m_downloadHeadersChecked = true;
+    m_downloadStatus = httpStatus;
     if (httpStatus == 200) {
-        if (m_downloadRangeRequested && m_downloadFile && m_downloadFile->isOpen()) {
+        if (m_downloadRangeRequested && m_downloaded > 0 && m_downloadFile) {
             // The server ignored the Range header and is sending the whole
             // package again; replace the partial file instead of appending.
-            m_downloadFile->close();
+            if (m_downloadFile->isOpen())
+                m_downloadFile->close();
             if (m_downloadFile->open(QIODevice::WriteOnly | QIODevice::Truncate)) {
                 m_downloaded = 0;
                 m_downloadRangeRequested = false;
