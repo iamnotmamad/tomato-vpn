@@ -617,7 +617,9 @@ void Backend::setCountry(const QString &code) {
         if (writeEngineConfig() && m_engine.isRunning())
             m_engine.reload(m_configPath);
         if (connected())
-            setStatus("connected", tr("Connected through %1").arg(zb::countryName(m_country)));
+            setStatus(m_exitIp.isEmpty() ? "connecting" : "connected",
+                      m_exitIp.isEmpty() ? tr("Connecting to %1…").arg(zb::countryName(m_country))
+                                         : tr("Connected through %1").arg(zb::countryName(m_country)));
     }
 }
 
@@ -1722,7 +1724,9 @@ void Backend::requestExitCheck(quint64 seq) {
             m_exitError = tr("Exit check returned no address.");
         } else {
             setError(QString());
-            setStatus("connected", tr("Connected through %1").arg(zb::countryName(m_country)));
+            setStatus(m_exitIp.isEmpty() ? "connecting" : "connected",
+                      m_exitIp.isEmpty() ? tr("Connecting to %1…").arg(zb::countryName(m_country))
+                                         : tr("Connected through %1").arg(zb::countryName(m_country)));
         }
         emit statusChanged();
     });
