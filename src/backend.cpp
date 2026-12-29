@@ -54,7 +54,9 @@ Backend::Backend(const QString &dataDirectory, QObject *parent) : QObject(parent
     m_updates.setDownloadDirectory(m_dataDir + "/updates");
     connect(&m_updates, &UpdateManager::changed, this, &Backend::updateChanged);
 
-    if (qEnvironmentVariableIsSet("ZONEBLADE_API_BASE"))
+    if (qEnvironmentVariableIsSet("TOMATO_API_BASE"))
+        m_api.setBaseUrl(qEnvironmentVariable("TOMATO_API_BASE"));
+    else if (qEnvironmentVariableIsSet("ZONEBLADE_API_BASE"))
         m_api.setBaseUrl(qEnvironmentVariable("ZONEBLADE_API_BASE"));
 
     m_exitNam = new QNetworkAccessManager(this);

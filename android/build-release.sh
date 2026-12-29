@@ -7,7 +7,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 LEGACY_KEYSTORE="$SCRIPT_DIR/keystore/tomato-release.jks"
-KEYSTORE="${ZONEBLADE_KEYSTORE:-${TOMATO_KEYSTORE:-}}"
+KEYSTORE="${TOMATO_KEYSTORE:-${ZONEBLADE_KEYSTORE:-}}"
 if [[ -z "$KEYSTORE" ]]; then
     if [[ -f "$SCRIPT_DIR/keystore/zoneblade-release.jks" ]]; then
         KEYSTORE="$SCRIPT_DIR/keystore/zoneblade-release.jks"
@@ -17,16 +17,16 @@ if [[ -z "$KEYSTORE" ]]; then
         KEYSTORE="$SCRIPT_DIR/keystore/zoneblade-release.jks"
     fi
 fi
-if [[ -n "${ZONEBLADE_KEY_ALIAS:-}" ]]; then
-    KEY_ALIAS="$ZONEBLADE_KEY_ALIAS"
-elif [[ -n "${TOMATO_KEY_ALIAS:-}" ]]; then
+if [[ -n "${TOMATO_KEY_ALIAS:-}" ]]; then
     KEY_ALIAS="$TOMATO_KEY_ALIAS"
+elif [[ -n "${ZONEBLADE_KEY_ALIAS:-}" ]]; then
+    KEY_ALIAS="$ZONEBLADE_KEY_ALIAS"
 elif [[ "$KEYSTORE" == "$LEGACY_KEYSTORE" ]]; then
     KEY_ALIAS="tomato"
 else
     KEY_ALIAS="zoneblade"
 fi
-STORE_PASSWORD="${ZONEBLADE_STORE_PASSWORD:-${TOMATO_STORE_PASSWORD:-}}"
+STORE_PASSWORD="${TOMATO_STORE_PASSWORD:-${ZONEBLADE_STORE_PASSWORD:-}}"
 DIST_DIR="$REPO_DIR/dist"
 SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}"
 

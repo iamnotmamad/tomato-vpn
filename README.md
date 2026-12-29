@@ -8,9 +8,9 @@
   <a href="README.fa.md">فارسی</a> — <strong>جغرافیا جرم نیست (:</strong>
 </p>
 
-Tomato VPN is an unofficial Tomato VPN client for desktop (Linux, macOS, Windows) and Android.
+Tomato VPN is an unofficial ZoneBlade client for desktop (Linux, macOS, Windows) and Android.
 
-Tomato VPN is an HTTPS forward proxy, not a WireGuard/OpenVPN/WireShark-style VPN: the app
+ZoneBlade is an HTTPS forward proxy, not a WireGuard/OpenVPN/WireShark-style VPN: the app
 authenticates to `https://api.zoneblade.com`, gets a device session, and sends traffic through
 `<country>.free.zoneblade.com:443` (or `.gw.zoneblade.com` on a premium plan) using TLS + HTTP
 `CONNECT` with Basic auth (`<accessToken>:country-<CC>`). Both apps put a real data plane behind
@@ -135,7 +135,7 @@ android/                 Android app (Kotlin, Gradle, VpnService + libbox)
   check)
 - `sing-box` 1.12 or newer (the app looks for it on `PATH`, or set its path in Settings:
   `/usr/bin/sing-box`, `/usr/local/bin/sing-box`, `~/.local/bin/sing-box` and common macOS/Windows
-  locations are checked; `ZONEBLADE_SINGBOX=/path/to/sing-box` overrides it). On Windows, put
+  locations are checked; `TOMATO_SINGBOX=/path/to/sing-box` overrides it). On Windows, put
   `sing-box.exe` beside `zoneblade.exe` or set its path in Settings. Release packages already bundle
   `sing-box` 1.14.12 with its `libcronet` runtime, and the app checks its own folder and `PATH`
   first.
@@ -144,7 +144,7 @@ android/                 Android app (Kotlin, Gradle, VpnService + libbox)
 ```bash
 ./bin/build
 ./bin/test          # builds, then runs the Qt test suite offscreen
-ZONEBLADE_SINGBOX=/path/to/sing-box ./build/zoneblade
+TOMATO_SINGBOX=/path/to/sing-box ./build/zoneblade
 
 # Windows: run from Git Bash/MSYS2 on Windows, or cross-compile from Linux
 bin/build-windows
@@ -156,7 +156,7 @@ are in [`packaging/windows/README.md`](packaging/windows/README.md). The GitHub 
 `tomato-vpn-windows-x64` artifact. The `Release` workflow packages the full Windows zip with
 `sing-box.exe` and `libcronet.dll` (see [Packaging and releases](#packaging-and-releases)).
 
-Tests: `ZONEBLADE_SINGBOX=/path/to/sing-box ./bin/test` — without `ZONEBLADE_SINGBOX` the
+Tests: `TOMATO_SINGBOX=/path/to/sing-box ./bin/test` — without `TOMATO_SINGBOX` the
 engine tests that need a real binary are skipped. The suite covers upstream URL parsing, bypass
 list parsing, 180-country Premium gating, feature configs (including `sing-box check`), live
 config reloads, three connection methods, auto-connect, own-device registration and sign-out,
@@ -198,7 +198,7 @@ country (the UI says so).
 
 ### Locations
 
-All **180 Tomato VPN exit locations** are listed in the location picker (featured locations first,
+All **180 ZoneBlade exit locations** are listed in the location picker (featured locations first,
 then alphabetical) with a search box by country name or code. The free
 plan unlocks 5 of them (GB, DE, US, JP, AU, shown as quick cards on the main screen); the other
 175 are marked **Premium** and cannot be selected on a free session. A Premium session can use
@@ -286,8 +286,8 @@ dedicated release keystore under `android/keystore/` (gitignored), builds
 `:app:assembleRelease` (never a debug build), verifies the signature with `apksigner` and
 writes `dist/TomatoVPN-<version>-android.apk`. The signing password is requested
 interactively and is never written to disk. For scripting, export
-`ZONEBLADE_KEYSTORE`, `ZONEBLADE_STORE_PASSWORD`, `ZONEBLADE_KEY_PASSWORD` and
-`ZONEBLADE_KEY_ALIAS` and run:
+`TOMATO_KEYSTORE`, `TOMATO_STORE_PASSWORD`, `TOMATO_KEY_PASSWORD` and
+`TOMATO_KEY_ALIAS` and run:
 
 ```bash
 android/build-release.sh
@@ -369,12 +369,12 @@ source in `android/app/src/main/java/`. No NDK is required to build the APK. `ar
   (`sing-box`, `libcronet.so` and its license), and writes
   `dist/TomatoVPN-<version>-linux-x64.tar.gz` and
   `dist/TomatoVPN-<version>-linux-x64.AppImage`. Set `ZONEBLADE_SKIP_BUILD=1` to reuse an
-  existing Release build, `ZONEBLADE_SINGBOX_DIR` to use an already-extracted sing-box folder,
+  existing Release build, `TOMATO_SINGBOX_DIR` to use an already-extracted sing-box folder,
   or `ZONEBLADE_SKIP_APPIMAGE=1` to build only the tarball.
 - `bin/build-windows` builds `zoneblade.exe` and runs `windeployqt` on Windows;
   `bin/package-windows` adds `sing-box.exe`, `libcronet.dll`, the sing-box license, `README.md`
   and the project license, then writes `dist/TomatoVPN-<version>-windows-x64.zip`. Point
-  `ZONEBLADE_WIN_BUNDLE_DIR` at a deployed app folder and `ZONEBLADE_SINGBOX_DIR` at a folder
+  `ZONEBLADE_WIN_BUNDLE_DIR` at a deployed app folder and `TOMATO_SINGBOX_DIR` at a folder
   with `sing-box.exe`, `libcronet.dll` and `LICENSE` if they are not in the default locations.
 - `.github/workflows/release.yml` runs on every push to `master`/`main` and on manual
   dispatch. It builds the Linux, Windows and signed Android packages, generates
@@ -388,15 +388,20 @@ source in `android/app/src/main/java/`. No NDK is required to build the APK. `ar
 ./bin/package-windows
 ```
 
-## Notes on the Tomato VPN service
+## Notes on the ZoneBlade service
 
 - Tomato VPN connects through a third-party proxy service; this project is not affiliated with it.
   Use it for personal use in line with the service's terms.
+- Some internal names still say `zoneblade` (the desktop binary, the data directory and the
+  Android application ID). They are compatibility identifiers kept so upgrades preserve
+  settings, sessions and autostart entries. The product is Tomato VPN; the upstream
+  service is ZoneBlade. The legacy `ZONEBLADE_*` environment variables are still accepted
+  as fallbacks for the `TOMATO_*` names.
 - The `JP` exit has been observed to fail from some networks (DNS returns a different host or
   connections reset/time out); GB/DE/US/AU were verified live from this environment, and GB was
   also verified through the Android emulator.
 - Free tier: 1 device session per install and 5 exit countries. Any monthly usage limit is
-  enforced by Tomato VPN's server, not by this client; the client does not query or display it.
+  enforced by ZoneBlade's server, not by this client; the client does not query or display it.
 
 ## Third-party components and license
 
