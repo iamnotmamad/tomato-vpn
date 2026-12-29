@@ -85,8 +85,9 @@ if [ -f "$sb_dir/wintun.dll" ]; then
   cp -f "$sb_dir/wintun.dll" "$stage_root/$name/wintun.dll"
 else
   echo "Downloading wintun.dll..."
-  curl -fL --retry 3 -o "$cache/wintun.zip" "https://www.wintun.net/builds/wintun-0.14.1.zip"
-  "$py" - "$cache/wintun.zip" "$stage_root/$name/wintun.dll" <<'PYEOF'
+  mkdir -p "$root/build/cache"
+  curl -fL --retry 3 -o "$root/build/cache/wintun.zip" "https://www.wintun.net/builds/wintun-0.14.1.zip"
+  "$py" - "$root/build/cache/wintun.zip" "$stage_root/$name/wintun.dll" <<'PYEOF'
 import sys, zipfile
 with zipfile.ZipFile(sys.argv[1]) as zf:
     data = zf.read("wintun/bin/amd64/wintun.dll")
