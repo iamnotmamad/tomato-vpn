@@ -197,6 +197,20 @@ ApplicationWindow {
         }
     }
 
+    component TomatoLogo: Image {
+        id: tomatoLogo
+        property int size: 44
+        width: size
+        height: size
+        Layout.preferredWidth: size
+        Layout.preferredHeight: size
+        source: "qrc:/zoneblade.svg"
+        sourceSize: Qt.size(size * 2, size * 2)
+        fillMode: Image.PreserveAspectFit
+        smooth: true
+        mipmap: true
+    }
+
     component FlagImage: Image {
         id: flag
         property string code: ""
@@ -561,15 +575,10 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 Layout.bottomMargin: 8
                 spacing: 10
-                Rectangle {
+                TomatoLogo {
                     objectName: "brandLogo"
-                    Layout.preferredWidth: 42
-                    Layout.preferredHeight: 42
-                    radius: 12
-                    color: win.panelColor
-                    border.width: 1
-                    border.color: win.borderColor
-                    ZbIcon { anchors.centerIn: parent; iconName: "power"; px: 24; color: win.accentColor }
+                    size: 44
+                    Layout.alignment: Qt.AlignVCenter
                 }
                 ColumnLayout {
                     Layout.fillWidth: true
@@ -1317,7 +1326,7 @@ ApplicationWindow {
                                 Label {
                                     objectName: "statusText"
                                     text: win.statusHeadline
-                                    font.pixelSize: 30
+                                    font.pixelSize: win.width < 1000 ? 24 : 30
                                     font.weight: Font.ExtraBold
                                     color: win.stateKey === "problem" ? win.dangerColor : win.textColor
                                 }
@@ -1398,6 +1407,7 @@ ApplicationWindow {
                                 color: win.dangerColor
                                 font.pixelSize: 12
                                 wrapMode: Text.Wrap
+                                lineHeight: 1.4
                                 maximumLineCount: 2
                                 elide: Text.ElideRight
                                 MouseArea {
@@ -1444,18 +1454,22 @@ ApplicationWindow {
                                             contentItem: Item {
                                                 RowLayout {
                                                     anchors.centerIn: parent
-                                                    spacing: 5
+                                                    width: Math.min(parent.width - 6, implicitWidth)
+                                                    spacing: 4
                                                     ZbIcon {
                                                         iconName: segmentButton.modelData.icon
-                                                        px: 15
+                                                        px: 14
                                                         color: segmentButton.active ? win.softColor : win.mutedColor
                                                     }
                                                     Label {
+                                                        Layout.fillWidth: true
+                                                        Layout.minimumWidth: 0
                                                         text: segmentButton.modelData.label
-                                                        font.pixelSize: 12
+                                                        font.pixelSize: 11
                                                         font.weight: segmentButton.active ? Font.Bold : Font.Medium
                                                         color: segmentButton.active ? win.textColor : win.mutedColor
                                                         elide: Text.ElideRight
+                                                        horizontalAlignment: Text.AlignHCenter
                                                     }
                                                 }
                                             }
@@ -1510,8 +1524,8 @@ ApplicationWindow {
                     // Right: location, traffic and details
                     ColumnLayout {
                         Layout.fillHeight: true
-                        Layout.preferredWidth: 296
-                        Layout.minimumWidth: 256
+                        Layout.preferredWidth: 320
+                        Layout.minimumWidth: 300
                         Layout.maximumWidth: 340
                         spacing: 12
 
@@ -1534,10 +1548,10 @@ ApplicationWindow {
                                     anchors.fill: parent
                                     anchors.leftMargin: 14
                                     anchors.rightMargin: 14
-                                    spacing: 12
+                                    spacing: 10
                                     Rectangle {
-                                        width: 52
-                                        height: 52
+                                        width: 50
+                                        height: 50
                                         radius: 14
                                         color: win.activeColor
                                         ZbIcon {
@@ -1575,12 +1589,14 @@ ApplicationWindow {
                                             }
                                         }
                                         RowLayout {
+                                            Layout.fillWidth: true
                                             spacing: 6
                                             Label {
                                                 objectName: "selectedCountryName"
-                                                Layout.maximumWidth: 150
+                                                Layout.fillWidth: true
+                                                Layout.minimumWidth: 0
                                                 text: backend.selectedCountryName
-                                                font.pixelSize: 18
+                                                font.pixelSize: 17
                                                 font.weight: Font.Bold
                                                 color: win.textColor
                                                 elide: Text.ElideRight
@@ -1644,35 +1660,50 @@ ApplicationWindow {
                             contentItem: Item {
                                 RowLayout {
                                     anchors.fill: parent
-                                    anchors.leftMargin: 16
-                                    anchors.rightMargin: 16
-                                    spacing: 12
+                                    anchors.leftMargin: 14
+                                    anchors.rightMargin: 14
+                                    spacing: 10
                                     Rectangle {
-                                        width: 54
-                                        height: 54
-                                        radius: 27
+                                        width: 48
+                                        height: 48
+                                        radius: 24
                                         color: "transparent"
                                         border.width: 3
                                         border.color: win.softColor
                                         Label {
                                             anchors.centerIn: parent
                                             text: "∞"
-                                            font.pixelSize: 27
+                                            font.pixelSize: 23
                                             color: win.softColor
                                         }
                                     }
                                     ColumnLayout {
                                         Layout.fillWidth: true
+                                        Layout.minimumWidth: 0
                                         spacing: 1
-                                        Label { text: qsTr("Volume"); font.pixelSize: 12; color: win.mutedColor }
-                                        Label { text: qsTr("Unlimited"); font.pixelSize: 18; font.weight: Font.Bold; color: win.textColor }
+                                        Label { text: qsTr("Volume"); font.pixelSize: 11; color: win.mutedColor }
+                                        Label {
+                                            Layout.fillWidth: true
+                                            Layout.minimumWidth: 0
+                                            text: qsTr("Unlimited")
+                                            font.pixelSize: 17
+                                            font.weight: Font.Bold
+                                            color: win.textColor
+                                            elide: Text.ElideRight
+                                        }
                                     }
                                     ColumnLayout {
+                                        Layout.alignment: Qt.AlignVCenter
                                         spacing: 1
-                                        Label { text: qsTr("Downloaded"); font.pixelSize: 11; color: win.mutedColor }
-                                        Label { text: backend.sessionDownloadText; font.pixelSize: 12; font.weight: Font.Bold; color: win.textColor }
+                                        Label { text: qsTr("Downloaded"); font.pixelSize: 10; color: win.mutedColor }
+                                        Label {
+                                            text: backend.sessionDownloadText
+                                            font.pixelSize: 12
+                                            font.weight: Font.Bold
+                                            color: win.textColor
+                                        }
                                     }
-                                    ZbIcon { iconName: "chevron-right"; px: 17; color: win.faintColor }
+                                    ZbIcon { iconName: "chevron-right"; px: 16; color: win.faintColor }
                                 }
                             }
                         }
@@ -1764,9 +1795,10 @@ ApplicationWindow {
                                     Label {
                                         Layout.fillWidth: true
                                         text: qsTr("Connected is only shown after your public IP is verified.")
-                                        font.pixelSize: 11
+                                        font.pixelSize: 12
                                         color: win.faintColor
                                         wrapMode: Text.Wrap
+                                        lineHeight: 1.4
                                         horizontalAlignment: Text.AlignLeft
                                     }
                                 }
@@ -1888,7 +1920,7 @@ ApplicationWindow {
                                     readonly property var entry: modelData.key === "suggested" ? win.suggestedEntry : win.fastestEntry
                                     objectName: modelData.key + "Card"
                                     Layout.fillWidth: true
-                                    implicitHeight: 100
+                                    implicitHeight: 102
                                     padding: 0
                                     focusPolicy: Qt.NoFocus
                                     onClicked: {
@@ -1990,7 +2022,7 @@ ApplicationWindow {
                                         readonly property var pingValue: backend.countryPings[modelData.code]
                                         objectName: "pick_" + modelData.code
                                         width: countryColumn.width
-                                        height: 58
+                                        height: 60
                                         padding: 0
                                         focusPolicy: Qt.NoFocus
                                         onClicked: {
@@ -2276,6 +2308,7 @@ ApplicationWindow {
                             Layout.bottomMargin: 8
                             text: win.serverNotice
                             wrapMode: Text.Wrap
+                            lineHeight: 1.4
                             font.pixelSize: 12
                             color: win.warnColor
                             horizontalAlignment: Text.AlignHCenter
@@ -2550,6 +2583,7 @@ ApplicationWindow {
                                     font.pixelSize: 12
                                     color: win.textColor
                                     wrapMode: Text.Wrap
+                                    lineHeight: 1.4
                                     horizontalAlignment: Text.AlignLeft
                                 }
                                 SoftButton {
@@ -2764,6 +2798,7 @@ ApplicationWindow {
                                 font.pixelSize: 14
                                 color: win.mutedColor
                                 wrapMode: Text.Wrap
+                                lineHeight: 1.4
                             }
                             ZbButton {
                                 Layout.alignment: Qt.AlignHCenter
@@ -2851,6 +2886,7 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         text: qsTr("Choose the app language. Right-to-left languages mirror the layout.")
                         wrapMode: Text.Wrap
+                        lineHeight: 1.4
                         horizontalAlignment: Text.AlignLeft
                         font.pixelSize: 12
                         color: win.mutedColor
@@ -2924,6 +2960,7 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         text: qsTr("Engine logs are kept locally and can be viewed from Settings > Logs.")
                         wrapMode: Text.Wrap
+                        lineHeight: 1.4
                         horizontalAlignment: Text.AlignLeft
                         font.pixelSize: 12
                         color: win.mutedColor
@@ -2994,6 +3031,7 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         text: qsTr("Proxy server opens local HTTP and SOCKS5 proxies for apps you configure. System proxy also points this computer's proxy settings at them. System tunnel routes all traffic through a TUN device and asks for administrator rights.")
                         wrapMode: Text.Wrap
+                        lineHeight: 1.4
                         horizontalAlignment: Text.AlignLeft
                         font.pixelSize: 12
                         color: win.mutedColor
@@ -3049,6 +3087,7 @@ ApplicationWindow {
                                 font.pixelSize: 12
                                 color: win.mutedColor
                                 wrapMode: Text.Wrap
+                                lineHeight: 1.4
                                 horizontalAlignment: Text.AlignLeft
                             }
                         }
@@ -3058,6 +3097,7 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         text: qsTr("Works with GNOME-compatible desktops, Linux desktop sessions, macOS network services and Windows. Restart open apps after toggling it. On desktops without a system proxy setting, use System tunnel or point apps at the local address.")
                         wrapMode: Text.Wrap
+                        lineHeight: 1.4
                         horizontalAlignment: Text.AlignLeft
                         font.pixelSize: 12
                         color: win.mutedColor
@@ -3163,6 +3203,7 @@ ApplicationWindow {
                                 Layout.fillWidth: true
                                 text: qsTr("Tunnel options are written to the generated sing-box config and apply while System tunnel is connected.")
                                 wrapMode: Text.Wrap
+                                lineHeight: 1.4
                                 horizontalAlignment: Text.AlignLeft
                                 font.pixelSize: 12
                                 color: win.mutedColor
@@ -3218,6 +3259,7 @@ ApplicationWindow {
                                 text: backend.singBoxStatus
                                 color: backend.singBoxAvailable ? win.mutedColor : win.dangerColor
                                 wrapMode: Text.Wrap
+                                lineHeight: 1.4
                                 horizontalAlignment: Text.AlignLeft
                                 font.pixelSize: 12
                             }
@@ -3225,6 +3267,7 @@ ApplicationWindow {
                                 Layout.fillWidth: true
                                 text: qsTr("Tomato VPN Desktop runs sing-box as a local engine and talks to Tomato VPN's device API directly. No browser, Chrome profile or linked account is required.")
                                 wrapMode: Text.Wrap
+                                lineHeight: 1.4
                                 horizontalAlignment: Text.AlignLeft
                                 font.pixelSize: 12
                                 color: win.mutedColor
@@ -3399,18 +3442,32 @@ ApplicationWindow {
                                 id: bypassField
                                 objectName: "bypassField"
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: 76
-                                placeholderText: qsTr("example.com, *.local, 192.168.0.0/16")
+                                Layout.preferredHeight: 88
                                 text: backend.bypassList
                                 wrapMode: TextArea.Wrap
                                 font.pixelSize: 13
                                 color: win.textColor
-                                placeholderTextColor: win.faintColor
+                                padding: 0
+                                leftPadding: 14
+                                rightPadding: 14
+                                topPadding: 13
+                                bottomPadding: 13
                                 background: Rectangle {
                                     color: win.innerColor
                                     border.color: win.borderColor
                                     border.width: 1
                                     radius: 12
+                                }
+                                Label {
+                                    x: bypassField.leftPadding
+                                    y: bypassField.topPadding
+                                    width: bypassField.availableWidth
+                                    visible: bypassField.text.length === 0
+                                    text: qsTr("example.com, *.local, 192.168.0.0/16")
+                                    font.pixelSize: 13
+                                    color: win.faintColor
+                                    elide: Text.ElideRight
+                                    horizontalAlignment: Text.AlignLeft
                                 }
                             }
                             RowLayout {
@@ -3441,12 +3498,14 @@ ApplicationWindow {
                                 font.pixelSize: 12
                                 color: win.mutedColor
                                 wrapMode: Text.Wrap
+                                lineHeight: 1.4
                                 horizontalAlignment: Text.AlignLeft
                             }
                             Label {
                                 Layout.fillWidth: true
                                 text: qsTr("Matching domains and IP ranges connect directly, outside the VPN.")
                                 wrapMode: Text.Wrap
+                                lineHeight: 1.4
                                 horizontalAlignment: Text.AlignLeft
                                 font.pixelSize: 12
                                 color: win.mutedColor
@@ -3519,7 +3578,7 @@ ApplicationWindow {
                                     readonly property bool active: backend.dnsProvider === modelData.key
                                     objectName: "dns_" + modelData.key
                                     Layout.fillWidth: true
-                                    implicitHeight: 54
+                                    implicitHeight: 60
                                     padding: 0
                                     focusPolicy: Qt.NoFocus
                                     onClicked: backend.setDnsProvider(modelData.key)
@@ -3530,17 +3589,19 @@ ApplicationWindow {
                                         border.color: dnsChoice.active ? win.accentColor : win.borderColor
                                     }
                                     contentItem: RowLayout {
-                                        anchors.leftMargin: 12
-                                        anchors.rightMargin: 12
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 14
+                                        anchors.rightMargin: 14
                                         spacing: 10
-                                        ZbIcon { iconName: "network"; px: 18; color: win.softColor }
+                                        ZbIcon { iconName: "network"; px: 18; color: win.softColor; Layout.alignment: Qt.AlignVCenter }
                                         ColumnLayout {
                                             Layout.fillWidth: true
-                                            spacing: 0
-                                            Label { text: dnsChoice.modelData.label; font.pixelSize: 15; font.weight: Font.Bold; color: win.textColor }
-                                            Label { text: dnsChoice.modelData.primary + " · " + dnsChoice.modelData.secondary; font.pixelSize: 12; color: win.mutedColor }
+                                            Layout.minimumWidth: 0
+                                            spacing: 1
+                                            Label { Layout.fillWidth: true; text: dnsChoice.modelData.label; font.pixelSize: 15; font.weight: Font.Bold; color: win.textColor; elide: Text.ElideRight; horizontalAlignment: Text.AlignLeft }
+                                            Label { Layout.fillWidth: true; text: dnsChoice.modelData.primary + " · " + dnsChoice.modelData.secondary; font.pixelSize: 12; color: win.mutedColor; elide: Text.ElideRight; horizontalAlignment: Text.AlignLeft }
                                         }
-                                        ZbIcon { visible: dnsChoice.active; iconName: "check"; px: 16; color: win.accentGreen }
+                                        ZbIcon { visible: dnsChoice.active; iconName: "check"; px: 16; color: win.accentGreen; Layout.alignment: Qt.AlignVCenter }
                                     }
                                 }
                             }
@@ -3550,6 +3611,7 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         text: qsTr("Used in System tunnel mode to resolve names through the VPN.")
                         wrapMode: Text.Wrap
+                        lineHeight: 1.4
                         horizontalAlignment: Text.AlignLeft
                         font.pixelSize: 12
                         color: win.mutedColor
@@ -3558,6 +3620,7 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         text: qsTr("Invalid DNS configuration can stop the VPN from resolving names.")
                         wrapMode: Text.Wrap
+                        lineHeight: 1.4
                         horizontalAlignment: Text.AlignLeft
                         font.pixelSize: 12
                         color: win.faintColor
@@ -3647,6 +3710,7 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         text: qsTr("WARP adds a Cloudflare middle layer when the chosen Tomato VPN server is unreachable. It is off by default and applies to new connections.")
                         wrapMode: Text.Wrap
+                        lineHeight: 1.4
                         horizontalAlignment: Text.AlignLeft
                         font.pixelSize: 12
                         color: win.mutedColor
@@ -3746,6 +3810,7 @@ ApplicationWindow {
                                 text: backend.upstreamProxyStatus
                                 color: backend.upstreamProxyValid ? win.mutedColor : win.dangerColor
                                 wrapMode: Text.Wrap
+                                lineHeight: 1.4
                                 horizontalAlignment: Text.AlignLeft
                                 font.pixelSize: 12
                             }
@@ -3753,6 +3818,7 @@ ApplicationWindow {
                                 Layout.fillWidth: true
                                 text: qsTr("Chain Tomato VPN through your own VPN or proxy client. Supports socks5://, http:// and https:// with optional user:password@.")
                                 wrapMode: Text.Wrap
+                                lineHeight: 1.4
                                 horizontalAlignment: Text.AlignLeft
                                 font.pixelSize: 12
                                 color: win.mutedColor
@@ -4014,12 +4080,9 @@ ApplicationWindow {
                             spacing: 6
                             RowLayout {
                                 spacing: 10
-                                Rectangle {
-                                    width: 46
-                                    height: 46
-                                    radius: 13
-                                    color: win.activeColor
-                                    ZbIcon { anchors.centerIn: parent; iconName: "power"; px: 26; color: win.accentColor }
+                                TomatoLogo {
+                                    size: 50
+                                    Layout.alignment: Qt.AlignVCenter
                                 }
                                 ColumnLayout {
                                     Layout.fillWidth: true
@@ -4032,8 +4095,9 @@ ApplicationWindow {
                                 Layout.fillWidth: true
                                 text: qsTr("Tomato VPN routes traffic through a country of your choice. The device token belongs to this app; no browser, Chrome profile or linked account is needed. A linked account and Premium can be managed from Account and device.")
                                 wrapMode: Text.Wrap
+                                lineHeight: 1.4
                                 horizontalAlignment: Text.AlignLeft
-                                font.pixelSize: 12
+                                font.pixelSize: 13
                                 color: win.mutedColor
                             }
                         }
@@ -4065,6 +4129,7 @@ ApplicationWindow {
                                 visible: text.length > 0
                                 text: backend.updateStatusText
                                 wrapMode: Text.Wrap
+                                lineHeight: 1.4
                                 horizontalAlignment: Text.AlignLeft
                                 font.pixelSize: 12
                                 color: backend.updateStatus === "error" ? win.dangerColor : win.mutedColor
@@ -4091,6 +4156,7 @@ ApplicationWindow {
                                 Layout.fillWidth: true
                                 text: qsTr("Tomato VPN checks GitHub Releases on every launch and downloads the latest version automatically.")
                                 wrapMode: Text.Wrap
+                                lineHeight: 1.4
                                 horizontalAlignment: Text.AlignLeft
                                 font.pixelSize: 12
                                 color: win.mutedColor
@@ -4302,6 +4368,7 @@ ApplicationWindow {
                             font.pixelSize: 13
                             color: win.mutedColor
                             wrapMode: Text.Wrap
+                            lineHeight: 1.4
                         }
                         SoftButton {
                             Layout.alignment: Qt.AlignHCenter
@@ -4334,7 +4401,7 @@ ApplicationWindow {
                                     readonly property bool selected: win.appSelected(String(modelData.id))
                                     objectName: "app_" + modelData.id
                                     width: appRows.width
-                                    height: 60
+                                    height: 62
                                     padding: 0
                                     focusPolicy: Qt.NoFocus
                                     onClicked: win.toggleApp(String(modelData.id))
@@ -4496,7 +4563,7 @@ ApplicationWindow {
         property bool checked: false
         signal toggleRequested(bool value)
         width: parent ? parent.width : 340
-        height: 51
+        height: 54
 
         RowLayout {
             anchors.fill: parent
@@ -4518,6 +4585,7 @@ ApplicationWindow {
                 font.weight: Font.Medium
                 color: win.textColor
                 wrapMode: Text.Wrap
+                lineHeight: 1.4
                 horizontalAlignment: Text.AlignLeft
                 maximumLineCount: 2
                 elide: Text.ElideRight
@@ -4543,9 +4611,9 @@ ApplicationWindow {
         anchors.centerIn: Overlay.overlay
         modal: true
         focus: true
-        width: Math.min(win.width - 40, 380)
-        height: Math.min(win.height - 60, Math.max(240, accountContent.implicitHeight + 40))
-        padding: 18
+        width: Math.min(win.width - 40, 400)
+        height: Math.min(win.height - 60, Math.max(240, accountContent.implicitHeight + 44))
+        padding: 20
         closePolicy: Popup.CloseOnEscape
         Overlay.modal: Rectangle { color: win.overlayColor }
         background: Rectangle {
@@ -4624,6 +4692,7 @@ ApplicationWindow {
                     color: win.dangerColor
                     font.pixelSize: 12
                     wrapMode: Text.Wrap
+                    lineHeight: 1.4
                     horizontalAlignment: Text.AlignLeft
                 }
 
@@ -4653,6 +4722,7 @@ ApplicationWindow {
                                 Layout.fillWidth: true
                                 text: qsTr("Tomato VPN gives every installation a free device token. Register this device to get its own session, refreshed automatically. No browser, Chrome profile or linked account is needed.")
                                 wrapMode: Text.Wrap
+                                lineHeight: 1.4
                                 horizontalAlignment: Text.AlignLeft
                                 font.pixelSize: 12
                                 color: win.mutedColor
@@ -4683,6 +4753,7 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         text: qsTr("The human check needs Qt WebEngine, which is not installed.")
                         wrapMode: Text.Wrap
+                        lineHeight: 1.4
                         horizontalAlignment: Text.AlignLeft
                         font.pixelSize: 12
                         color: win.mutedColor
@@ -4787,6 +4858,7 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         text: qsTr("Sign in with the code to connect an account or activate Premium on this device.")
                         wrapMode: Text.Wrap
+                        lineHeight: 1.4
                         horizontalAlignment: Text.AlignLeft
                         font.pixelSize: 12
                         color: win.mutedColor
@@ -4827,9 +4899,9 @@ ApplicationWindow {
         anchors.centerIn: Overlay.overlay
         modal: true
         focus: true
-        width: Math.min(win.width - 32, 720)
-        height: Math.min(win.height - 60, 560)
-        padding: 18
+        width: Math.min(win.width - 32, 760)
+        height: Math.min(win.height - 60, 580)
+        padding: 20
         closePolicy: Popup.CloseOnEscape
         Overlay.modal: Rectangle { color: win.overlayColor }
         background: Rectangle {
@@ -4891,9 +4963,14 @@ ApplicationWindow {
                     selectByMouse: true
                     text: backend.engineLog.length > 0 ? backend.engineLog : qsTr("No log output yet.")
                     color: win.textColor
-                    font.family: "monospace"
-                    font.pixelSize: 11
+                    font.family: win.rightToLeft ? "Vazirmatn" : "monospace"
+                    font.pixelSize: 12
                     wrapMode: TextArea.Wrap
+                    padding: 0
+                    leftPadding: 16
+                    rightPadding: 16
+                    topPadding: 16
+                    bottomPadding: 16
                     background: Rectangle {
                         color: win.innerColor
                         border.color: win.borderColor
@@ -4970,6 +5047,7 @@ ApplicationWindow {
                           ? backend.humanCheckError
                           : qsTr("This build has no Qt WebEngine. Install Qt WebEngine to register this device.")
                     wrapMode: Text.Wrap
+                    lineHeight: 1.4
                     horizontalAlignment: Text.AlignLeft
                     font.pixelSize: 13
                     color: win.mutedColor
@@ -5013,8 +5091,8 @@ ApplicationWindow {
         anchors.centerIn: Overlay.overlay
         modal: true
         focus: true
-        width: Math.min(win.width - 40, 380)
-        padding: 20
+        width: Math.min(win.width - 40, 400)
+        padding: 22
         closePolicy: Popup.CloseOnEscape
         Overlay.modal: Rectangle { color: win.overlayColor }
         background: Rectangle {
@@ -5026,7 +5104,7 @@ ApplicationWindow {
         contentItem: ColumnLayout {
             LayoutMirroring.enabled: win.rightToLeft
             LayoutMirroring.childrenInherit: true
-            spacing: 10
+            spacing: 11
             RowLayout {
                 Layout.fillWidth: true
                 ZbIcon { iconName: "info"; px: 20; color: win.softColor }
@@ -5072,6 +5150,7 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 text: qsTr("Tomato VPN routes traffic through a country of your choice. The device token belongs to this app; no browser, Chrome profile or linked account is needed. A linked account and Premium can be managed from Account and device.")
                 wrapMode: Text.Wrap
+                lineHeight: 1.4
                 horizontalAlignment: Text.AlignLeft
                 font.pixelSize: 12
                 color: win.mutedColor
@@ -5086,8 +5165,8 @@ ApplicationWindow {
         anchors.centerIn: Overlay.overlay
         modal: true
         focus: true
-        width: Math.min(win.width - 44, 360)
-        padding: 20
+        width: Math.min(win.width - 44, 380)
+        padding: 22
         closePolicy: Popup.CloseOnEscape
         Overlay.modal: Rectangle { color: win.overlayColor }
         background: Rectangle {
@@ -5118,6 +5197,7 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 text: qsTr("Restore all settings to their defaults? Your account, data counters and logs are kept.")
                 wrapMode: Text.Wrap
+                lineHeight: 1.4
                 horizontalAlignment: Text.AlignLeft
                 font.pixelSize: 13
                 color: win.mutedColor
