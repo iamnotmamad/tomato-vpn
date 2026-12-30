@@ -1,6 +1,6 @@
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Controls.Material
+import QtQuick.Controls.impl
 import QtQuick.Layouts
 import QtWebEngine
 
@@ -17,20 +17,30 @@ Item {
     property string errorText: ""
     property string statusText: qsTr("Loading the human check…")
     property bool handedOff: false
+    property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
 
-    // Fixed Tomato VPN palette: the human check always renders dark and red,
-    // independent of the desktop's Omarchy theme.
     readonly property color bgColor: "#100709"
-    readonly property color panelColor: "#150A0D"
+    readonly property color cardColor: "#1B0D11"
+    readonly property color panelColor: "#261217"
+    readonly property color innerColor: "#150A0D"
     readonly property color accentColor: "#FF4B4B"
-    readonly property color accentPressedColor: "#D92B3A"
+    readonly property color softColor: "#FF8C7D"
+    readonly property color dangerColor: "#FF6B75"
     readonly property color textColor: "#FFF4F2"
     readonly property color mutedColor: "#C99BA0"
-    readonly property color borderColor: Qt.rgba(1.0, 0.46, 0.44, 0.18)
-    readonly property int cornerRadius: 14
+    readonly property color faintColor: "#8E6C70"
+    readonly property color borderColor: "#3A2026"
 
-    Material.theme: Material.Dark
-    Material.accent: root.accentColor
+    LayoutMirroring.enabled: rightToLeft
+    LayoutMirroring.childrenInherit: true
+
+    function reloadCheck() {
+        root.phase = "loading"
+        root.errorText = ""
+        root.statusText = qsTr("Loading the human check…")
+        root.handedOff = false
+        view.reload()
+    }
 
     function injectCode() {
         var bg = "#100709";
@@ -151,17 +161,268 @@ Item {
         })(${JSON.stringify(bg)}, ${JSON.stringify(wt)});`;
     }
 
-    ColumnLayout {
+    Rectangle {
         anchors.fill: parent
-        spacing: 0
+        color: root.bgColor
+    }
 
-        Item {
-            Layout.fillWidth: true
-            Layout.fillHeight: true
+    // Header: shield tile, title, subtitle and close button.
+    Item {
+        id: header
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.leftMargin: 18
+        anchors.rightMargin: 18
+        anchors.topMargin: 16
+        height: 96
+
+        Button {
+            id: closeButton
+            objectName: "humanCancelButton"
+            anchors.left: root.rightToLeft ? parent.left : undefined
+            anchors.right: root.rightToLeft ? undefined : parent.right
+            anchors.top: parent.top
+            width: 40
+            height: 40
+            focusPolicy: Qt.NoFocus
+            onClicked: root.cancelled()
+            Accessible.name: qsTr("Close")
+            background: Rectangle {
+                radius: 20
+                color: root.cardColor
+                border.width: 1
+                border.color: root.borderColor
+            }
+            contentItem: Item {
+                ZbHumanIcon {
+                    anchors.centerIn: parent
+                    iconName: "close"
+                    px: 16
+                    color: root.mutedColor
+                }
+            }
+        }
+
+        Rectangle {
+            id: titleTile
+            anchors.left: root.rightToLeft ? undefined : parent.left
+            anchors.right: root.rightToLeft ? parent.right : undefined
+            anchors.top: parent.top
+            width: 42
+            height: 42
+            radius: 13
+            color: root.cardColor
+            border.width: 1
+            border.color: root.borderColor
+            ZbHumanIcon {
+                anchors.centerIn: parent
+                iconName: "shield-check"
+                px: 23
+                color: root.softColor
+            }
+        }
+
+        Label {
+            anchors.left: root.rightToLeft ? closeButton.right : titleTile.right
+            anchors.leftMargin: 10
+            anchors.right: root.rightToLeft ? titleTile.left : closeButton.left
+            anchors.rightMargin: 10
+            anchors.top: parent.top
+            anchors.topMargin: 1
+            horizontalAlignment: root.rightToLeft ? Text.AlignRight : Text.AlignLeft
+            text: qsTr("Security check")
+            font.pixelSize: 23
+            font.weight: Font.ExtraBold
+            color: root.textColor
+            elide: Text.ElideRight
+        }
+
+        RowLayout {
+            anchors.left: root.rightToLeft ? closeButton.right : titleTile.right
+            anchors.leftMargin: 10
+            anchors.right: root.rightToLeft ? titleTile.left : closeButton.left
+            anchors.rightMargin: 10
+            anchors.top: parent.top
+            anchors.topMargin: 42
+            spacing: 6
+            ZbHumanIcon {
+                iconName: "user"
+                px: 13
+                color: root.mutedColor
+            }
+            Label {
+                Layout.fillWidth: true
+                text: qsTr("Complete the check to continue")
+                font.pixelSize: 12
+                color: root.mutedColor
+                elide: Text.ElideRight
+            }
+        }
+    }
+
+    // Centered body: loading spinner, Turnstile-style card and error card.
+    ColumnLayout {
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: header.bottom
+        anchors.topMargin: 26
+        anchors.bottom: privacy.top
+        anchors.bottomMargin: 18
+        anchors.leftMargin: 24
+        anchors.rightMargin: 24
+        spacing: 20
+
+        ColumnLayout {
+            Layout.alignment: Qt.AlignHCenter
+            spacing: 10
+            visible: root.phase === "loading" || root.phase === "checking" || root.phase === "interactive"
+            Item {
+                Layout.alignment: Qt.AlignHCenter
+                width: 72
+                height: 72
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: 68
+                    height: 68
+                    radius: 34
+                    color: "transparent"
+                    border.width: 5
+                    border.color: root.panelColor
+                }
+                Canvas {
+                    id: spinnerArc
+                    anchors.centerIn: parent
+                    width: 68
+                    height: 68
+                    property color tint: root.accentColor
+                    onTintChanged: requestPaint()
+                    onPaint: {
+                        var ctx = getContext("2d")
+                        ctx.clearRect(0, 0, width, height)
+                        ctx.strokeStyle = tint
+                        ctx.lineWidth = 5
+                        ctx.lineCap = "round"
+                        ctx.beginPath()
+                        ctx.arc(width / 2, height / 2, 31.5, -Math.PI / 2, Math.PI * 0.7)
+                        ctx.stroke()
+                    }
+                }
+                RotationAnimator {
+                    target: spinnerArc
+                    from: 0
+                    to: 360
+                    duration: 1400
+                    loops: Animation.Infinite
+                    running: root.phase === "loading" || root.phase === "checking"
+                }
+                ZbHumanIcon {
+                    anchors.centerIn: parent
+                    iconName: "shield"
+                    px: 26
+                    color: root.softColor
+                }
+            }
+            Label {
+                Layout.alignment: Qt.AlignHCenter
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignHCenter
+                text: root.statusText
+                font.pixelSize: 15
+                font.weight: Font.Medium
+                color: root.mutedColor
+                wrapMode: Text.Wrap
+            }
+        }
+
+        // Turnstile-style card. While the page is interactive the real
+        // WebEngine widget is shown in this card so the user can finish it.
+        Rectangle {
+            id: turnstileCard
+            Layout.alignment: Qt.AlignHCenter
+            Layout.preferredWidth: Math.min(316, root.width - 48)
+            Layout.preferredHeight: root.phase === "interactive" ? 238 : 96
+            radius: 16
+            color: root.cardColor
+            border.width: 1
+            border.color: root.borderColor
+            clip: true
+            visible: root.phase !== "error" && root.phase !== "token"
+
+            // Skeleton widget, hidden while the interactive WebEngine widget is shown.
+            Item {
+                anchors.fill: parent
+                visible: root.phase !== "interactive"
+                Rectangle {
+                    anchors.left: parent.left
+                    anchors.leftMargin: 16
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 48
+                    height: 48
+                    radius: 24
+                    color: "transparent"
+                    ZbHumanIcon {
+                        anchors.centerIn: parent
+                        iconName: "shield"
+                        px: 28
+                        color: root.softColor
+                    }
+                    Label {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        anchors.top: parent.bottom
+                        anchors.topMargin: 2
+                        text: "Tomato"
+                        font.pixelSize: 10
+                        font.weight: Font.Bold
+                        color: root.mutedColor
+                    }
+                }
+                Rectangle {
+                    anchors.left: parent.left
+                    anchors.leftMargin: 78
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 26
+                    height: 26
+                    radius: 7
+                    color: root.innerColor
+                    border.width: 1.5
+                    border.color: root.faintColor
+                }
+                Label {
+                    anchors.left: parent.left
+                    anchors.leftMargin: 114
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: qsTr("I'm not a robot")
+                    font.pixelSize: 15
+                    font.weight: Font.Medium
+                    color: root.textColor
+                }
+                RowLayout {
+                    anchors.left: parent.left
+                    anchors.leftMargin: 78
+                    anchors.bottom: parent.bottom
+                    anchors.bottomMargin: 12
+                    spacing: 5
+                    ZbHumanIcon {
+                        iconName: "shield-check"
+                        px: 13
+                        color: root.faintColor
+                    }
+                    Label {
+                        text: qsTr("Automatic and secure check")
+                        font.pixelSize: 11
+                        color: root.faintColor
+                    }
+                }
+            }
 
             WebEngineView {
                 id: view
-                anchors.fill: parent
+                anchors.centerIn: parent
+                width: turnstileCard.width - 2
+                height: turnstileCard.height - 2
+                opacity: root.phase === "interactive" ? 1 : 0
+                enabled: root.phase === "interactive"
                 backgroundColor: root.bgColor
                 url: "https://zoneblade.com/human-check?theme=dark"
 
@@ -176,119 +437,106 @@ Item {
                     }
                 }
             }
+        }
 
-            Column {
-                anchors.horizontalCenter: parent.horizontalCenter
-                anchors.top: parent.top
-                anchors.topMargin: 46
-                spacing: 10
-                z: 5
-                visible: root.phase === "loading" || root.phase === "checking"
-
-                BusyIndicator {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    running: parent.visible
-                    implicitWidth: 36
-                    implicitHeight: 36
-                }
-                Label {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    text: root.phase === "loading" ? qsTr("Opening the check…") : qsTr("Please wait…")
-                    font.pixelSize: 11
-                    color: root.mutedColor
-                }
-            }
-
-            Rectangle {
+        // Error / retry card.
+        Rectangle {
+            visible: root.phase === "error"
+            Layout.fillWidth: true
+            Layout.preferredHeight: 92
+            radius: 18
+            color: root.innerColor
+            border.width: 1
+            border.color: root.borderColor
+            RowLayout {
                 anchors.fill: parent
-                visible: root.phase === "error"
-                color: root.bgColor
-                z: 10
-
+                anchors.margins: 14
+                spacing: 12
+                Rectangle {
+                    Layout.preferredWidth: 42
+                    Layout.preferredHeight: 42
+                    radius: 12
+                    color: root.panelColor
+                    ZbHumanIcon {
+                        anchors.centerIn: parent
+                        iconName: "block"
+                        px: 21
+                        color: root.dangerColor
+                    }
+                }
                 ColumnLayout {
-                    anchors.centerIn: parent
-                    width: parent.width - 48
-                    spacing: 12
-
+                    Layout.fillWidth: true
+                    spacing: 2
                     Label {
                         Layout.fillWidth: true
-                        text: qsTr("The human check could not load.")
+                        text: qsTr("The check took too long")
                         font.pixelSize: 15
-                        font.bold: true
+                        font.weight: Font.Bold
                         color: root.textColor
-                        horizontalAlignment: Text.AlignHCenter
                     }
                     Label {
                         Layout.fillWidth: true
-                        text: root.errorText
+                        text: root.errorText.length > 0 ? root.errorText : qsTr("Check your internet connection and try again.")
                         font.pixelSize: 12
                         color: root.mutedColor
                         wrapMode: Text.Wrap
-                        horizontalAlignment: Text.AlignHCenter
-                    }
-                    Button {
-                        id: retryButton
-                        Layout.alignment: Qt.AlignHCenter
-                        text: qsTr("Try again")
-                        highlighted: true
-                        focusPolicy: Qt.NoFocus
-                        onClicked: {
-                            root.phase = "loading"
-                            root.errorText = ""
-                            root.statusText = qsTr("Loading the human check…")
-                            view.reload()
-                        }
-                        background: Rectangle {
-                            radius: root.cornerRadius
-                            color: retryButton.down ? root.accentPressedColor : root.accentColor
-                        }
-                        contentItem: Label {
-                            text: retryButton.text
-                            font: retryButton.font
-                            color: "#FFFFFF"
-                            horizontalAlignment: Text.AlignHCenter
-                            verticalAlignment: Text.AlignVCenter
-                        }
+                        maximumLineCount: 2
+                        elide: Text.ElideRight
                     }
                 }
             }
         }
 
-        Rectangle {
+        Item { Layout.fillHeight: true }
+
+        Button {
+            id: retryButton
+            objectName: "humanCheckRetryButton"
+            visible: root.phase === "error"
             Layout.fillWidth: true
-            implicitHeight: 46
-            color: root.panelColor
-            border.color: root.borderColor
-            border.width: 1
-
-            RowLayout {
-                anchors.fill: parent
-                anchors.leftMargin: 14
-                anchors.rightMargin: 8
-                spacing: 8
-
+            Layout.preferredHeight: 56
+            focusPolicy: Qt.NoFocus
+            onClicked: root.reloadCheck()
+            background: Rectangle {
+                radius: 16
+                color: retryButton.down ? "#D92B3A" : root.accentColor
+            }
+            contentItem: Item {
                 Label {
-                    Layout.fillWidth: true
-                    text: root.statusText
-                    font.pixelSize: 11
-                    color: root.mutedColor
-                    elide: Text.ElideRight
+                    anchors.centerIn: parent
+                    anchors.horizontalCenterOffset: 12
+                    text: qsTr("Try again")
+                    font.pixelSize: 16
+                    font.weight: Font.Bold
+                    color: "#FFFFFF"
                 }
-                Button {
-                    objectName: "humanCancelButton"
-                    text: qsTr("Cancel")
-                    flat: true
-                    focusPolicy: Qt.NoFocus
-                    onClicked: root.cancelled()
-                    contentItem: Label {
-                        text: parent.text
-                        font: parent.font
-                        color: root.textColor
-                        horizontalAlignment: Text.AlignHCenter
-                        verticalAlignment: Text.AlignVCenter
-                    }
+                ZbHumanIcon {
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.left: parent.horizontalCenter
+                    anchors.leftMargin: 34
+                    iconName: "refresh"
+                    px: 18
+                    color: "#FFFFFF"
                 }
             }
+        }
+    }
+
+    RowLayout {
+        id: privacy
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 34
+        spacing: 6
+        ZbHumanIcon {
+            iconName: "shield-check"
+            px: 14
+            color: root.faintColor
+        }
+        Label {
+            text: qsTr("This check only prevents abuse.")
+            font.pixelSize: 12
+            color: root.faintColor
         }
     }
 
@@ -328,6 +576,23 @@ Item {
                     } catch (e) {
                     }
                 })
+        }
+    }
+
+    component ZbHumanIcon: Item {
+        id: humanIcon
+        property string iconName: ""
+        property int px: 18
+        property color color: "#C99BA0"
+        width: px
+        height: px
+        IconImage {
+            anchors.fill: parent
+            source: humanIcon.iconName.length > 0 ? "qrc:/icons/" + humanIcon.iconName + ".svg" : ""
+            sourceSize: Qt.size(humanIcon.px, humanIcon.px)
+            fillMode: Image.PreserveAspectFit
+            smooth: true
+            color: humanIcon.color
         }
     }
 }

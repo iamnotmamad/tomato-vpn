@@ -94,6 +94,11 @@ struct VpnOptions {
     bool tunStrictRoute = true;     // strict route in TUN mode
     int connectTimeoutSec = 20;     // outbound dial timeout (5-60 s)
     QString logLevel = "warn";      // error | warn | info | debug
+    // Optional pre-resolved public addresses for TUN mode. When set, the
+    // outbound dials the address directly while keeping the original hostname
+    // for TLS SNI, so it does not need sing-box's bootstrap DoH resolver.
+    QString gatewayAddress;
+    QString upstreamAddress;
     // Local upstream VPN/proxy processes that must bypass the TUN. Their own
     // outbound connections would otherwise be captured by our tunnel and
     // routed back into the upstream proxy, creating a loop.
@@ -113,6 +118,11 @@ struct DnsProvider {
 };
 DnsProvider dnsProvider(const QString &key);
 QStringList dnsProviders();
+
+// Pick a routable address from system DNS results. Fake-IP answers in
+// 198.18.0.0/15 (used by other TUN VPNs) are always ignored; public gateway
+// lookups also reject private/loopback addresses. IPv4 is preferred.
+QString usableResolvedAddress(const QStringList &addresses, bool allowPrivate);
 
 // Generates the sing-box config for "proxy" (separate HTTP and SOCKS5
 // loopback inbounds) or "tun" (system-wide VPN). `apiPort` is the Clash API

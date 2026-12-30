@@ -1,8 +1,14 @@
 #pragma once
 
+#include <QHash>
 #include <QJsonObject>
 #include <QObject>
+#include <QPair>
+#include <QStringList>
+#include <QTcpSocket>
 #include <QTimer>
+#include <QVariantMap>
+#include <QPointer>
 
 #include "apiclient.h"
 #include "engine.h"
@@ -42,6 +48,8 @@ class Backend : public QObject {
     Q_PROPERTY(QString engineLog READ engineLog NOTIFY logChanged)
     Q_PROPERTY(QString currentSpeedText READ currentSpeedText NOTIFY trafficChanged)
     Q_PROPERTY(QString sessionTrafficText READ sessionTrafficText NOTIFY trafficChanged)
+    Q_PROPERTY(QString sessionDownloadText READ sessionDownloadText NOTIFY trafficChanged)
+    Q_PROPERTY(QString sessionUploadText READ sessionUploadText NOTIFY trafficChanged)
     Q_PROPERTY(QVariantList speedHistory READ speedHistory NOTIFY trafficChanged)
 
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
@@ -58,6 +66,10 @@ class Backend : public QObject {
     Q_PROPERTY(QString selectedCountryFlag READ selectedCountryFlag NOTIFY countriesChanged)
     Q_PROPERTY(QVariantList countries READ countries NOTIFY countriesChanged)
     Q_PROPERTY(QVariantList quickCountries READ quickCountries NOTIFY countriesChanged)
+    Q_PROPERTY(bool countryPingRunning READ countryPingRunning NOTIFY countryPingsChanged)
+    Q_PROPERTY(QVariantMap countryPings READ countryPings NOTIFY countryPingsChanged)
+    Q_PROPERTY(bool appsLoading READ appsLoading NOTIFY appsChanged)
+    Q_PROPERTY(QVariantList installedApps READ installedApps NOTIFY appsChanged)
 
     Q_PROPERTY(QString mode READ mode NOTIFY settingsChanged)
     Q_PROPERTY(QString connectionMethod READ connectionMethod NOTIFY settingsChanged)
@@ -87,6 +99,12 @@ class Backend : public QObject {
     Q_PROPERTY(bool tunStrictRoute READ tunStrictRoute NOTIFY settingsChanged)
     Q_PROPERTY(int connectTimeoutSec READ connectTimeoutSec NOTIFY settingsChanged)
     Q_PROPERTY(QString logLevel READ logLevel NOTIFY settingsChanged)
+    Q_PROPERTY(bool showPremiumCountries READ showPremiumCountries NOTIFY settingsChanged)
+    Q_PROPERTY(bool warpEnabled READ warpEnabled NOTIFY settingsChanged)
+    Q_PROPERTY(bool warpAuto READ warpAuto NOTIFY settingsChanged)
+    Q_PROPERTY(bool warpCaptcha READ warpCaptcha NOTIFY settingsChanged)
+    Q_PROPERTY(QString perAppMode READ perAppMode NOTIFY settingsChanged)
+    Q_PROPERTY(QStringList perAppPackages READ perAppPackages NOTIFY settingsChanged)
     Q_PROPERTY(bool humanCheckAvailable READ humanCheckAvailable CONSTANT)
     Q_PROPERTY(bool nativeHumanCheck READ nativeHumanCheck CONSTANT)
     Q_PROPERTY(QString humanCheckError READ humanCheckError NOTIFY humanCheckErrorChanged)
@@ -136,6 +154,8 @@ public:
     QString engineLog() const { return m_engine.logTail(); }
     QString currentSpeedText() const;
     QString sessionTrafficText() const;
+    QString sessionDownloadText() const;
+    QString sessionUploadText() const;
     QVariantList speedHistory() const;
 
     bool busy() const { return m_busy; }
@@ -152,6 +172,10 @@ public:
     QString selectedCountryFlag() const { return zb::countryFlag(m_country); }
     QVariantList countries() const;
     QVariantList quickCountries() const;
+    bool countryPingRunning() const { return m_pingRunning; }
+    QVariantMap countryPings() const { return m_countryPings; }
+    bool appsLoading() const { return m_appsLoading; }
+    QVariantList installedApps() const { return m_installedApps; }
 
     QString mode() const { return m_mode; }
     QString connectionMethod() const;
@@ -181,6 +205,12 @@ public:
     bool tunStrictRoute() const { return m_tunStrictRoute; }
     int connectTimeoutSec() const { return m_connectTimeoutSec; }
     QString logLevel() const { return m_logLevel; }
+    bool showPremiumCountries() const { return m_showPremiumCountries; }
+    bool warpEnabled() const { return m_warpEnabled; }
+    bool warpAuto() const { return m_warpAuto; }
+    bool warpCaptcha() const { return m_warpCaptcha; }
+    QString perAppMode() const { return m_perAppMode; }
+    QStringList perAppPackages() const { return m_perAppPackages; }
     bool humanCheckAvailable() const {
 #if defined(ZONEBLADE_HAVE_WEBENGINE) || defined(ZONEBLADE_HAVE_WEBVIEW2)
         return true;
@@ -242,6 +272,17 @@ public:
     Q_INVOKABLE void setTunStrictRoute(bool enabled);
     Q_INVOKABLE void setConnectTimeoutSec(int seconds);
     Q_INVOKABLE void setLogLevel(const QString &level);
+    Q_INVOKABLE void setShowPremiumCountries(bool enabled);
+    Q_INVOKABLE void setWarpEnabled(bool enabled);
+    Q_INVOKABLE void setWarpAuto(bool enabled);
+    Q_INVOKABLE void setWarpCaptcha(bool enabled);
+    Q_INVOKABLE void setPerAppMode(const QString &mode);
+    Q_INVOKABLE void setPerAppPackages(const QStringList &packages);
+    Q_INVOKABLE void refreshInstalledApps();
+    Q_INVOKABLE void startCountryPingTest();
+    Q_INVOKABLE void stopCountryPingTest();
+    Q_INVOKABLE void resetTrafficStats();
+    Q_INVOKABLE void resetSettings();
     Q_INVOKABLE void clearEngineLog();
     Q_INVOKABLE void requestLinkCode();
     Q_INVOKABLE void refreshLinkExpiry();
@@ -263,6 +304,8 @@ signals:
     void busyChanged();
     void linkChanged();
     void countriesChanged();
+    void countryPingsChanged();
+    void appsChanged();
     void settingsChanged();
     void deviceStatusChanged();
     void logChanged();
@@ -280,6 +323,7 @@ private:
     void scheduleAutoReconnect();
     void ensureCountryAllowed();
     void resolveSingBox();
+    QString resolveTunHost(const QString &host, bool allowPrivate);
     void loadSession();
     void persistSession();
     void applySession(const zb::Session &session, bool persist);
@@ -312,6 +356,11 @@ private:
     void disableSystemProxy();
     void requestExitCheck(quint64 seq);
     QString registrationLabel() const;
+    void loadAppsCache();
+    void setInstalledApps(const QVariantList &apps);
+    void pumpPingQueue();
+    void finishPingSocket(QTcpSocket *socket, const QString &code, qint64 startedMs, bool ok);
+    void clearPingState();
 
     QString m_dataDir;
     QString m_sessionPath;
@@ -329,6 +378,13 @@ private:
     QTimer m_statusTimer;
     QTimer m_trafficTimer;
     QTimer m_reconnectTimer;
+    QHash<QTcpSocket *, QString> m_pingSockets;
+    QStringList m_pingQueue;
+    QVariantMap m_countryPings;
+    bool m_pingRunning = false;
+    bool m_appsLoading = false;
+    bool m_appsScanStarted = false;
+    QVariantList m_installedApps;
 
     zb::Session m_session;
     zb::DeviceStatus m_status;
@@ -360,6 +416,12 @@ private:
     bool m_tunStrictRoute = true;
     int m_connectTimeoutSec = 20;
     QString m_logLevel = "warn";
+    bool m_showPremiumCountries = false;
+    bool m_warpEnabled = false;
+    bool m_warpAuto = false;
+    bool m_warpCaptcha = false;
+    QString m_perAppMode = "off";
+    QStringList m_perAppPackages;
     QString m_singBoxPath;
     bool m_singBoxAvailable = false;
     int m_reconnectAttempts = 0;
@@ -382,10 +444,13 @@ private:
     QString m_apiSecret;
     QString m_configPath;
     QString m_pidPath;
+    QHash<QString, QPair<QString, qint64>> m_tunHostCache;
 
     qint64 m_trafficPrevDown = 0;
     qint64 m_trafficPrevUp = 0;
     qint64 m_sessionTrafficBytes = 0;
+    qint64 m_sessionDownloadBytes = 0;
+    qint64 m_sessionUploadBytes = 0;
     bool m_trafficPrimed = false;
     double m_currentSpeed = 0.0;
     QList<double> m_speedHistory;

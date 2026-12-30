@@ -34,7 +34,8 @@ build_dir="${ZONEBLADE_BUILD_DIR:-$root/build/linux-release}"
 skip_build="${ZONEBLADE_SKIP_BUILD:-0}"
 if [ "$skip_build" != 1 ]; then
   cmake -S "$root" -B "$build_dir" \
-    -DCMAKE_BUILD_TYPE=Release -DZONEBLADE_BUILD_TESTS=OFF
+    -DCMAKE_BUILD_TYPE=Release -DZONEBLADE_BUILD_TESTS=OFF \
+    -DZONEBLADE_BUILD_VERSION="$version"
   cmake --build "$build_dir" --parallel "$(nproc)"
 fi
 

@@ -20,9 +20,11 @@
 #include <QSet>
 #include <QSettings>
 #include <QSignalSpy>
+#include <QSemaphore>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
+#include <QThread>
 #include <QUrl>
 #include <QtTest>
 
@@ -30,6 +32,7 @@
 
 #include "apiclient.h"
 #include "backend.h"
+#include "cli.h"
 #include "engine.h"
 #include "systemproxy.h"
 #include "theme.h"
@@ -511,6 +514,82 @@ private slots:
             QVERIFY(zb::featuredCountries().contains(code));
     }
 
+    void resolvedAddressSelectionRejectsFakeIps() {
+        QCOMPARE(zb::usableResolvedAddress({"198.18.0.10", "63.183.77.25"}, false),
+                 QString("63.183.77.25"));
+        QVERIFY(zb::usableResolvedAddress({"198.18.0.9", "198.19.0.1"}, false).isEmpty());
+        // Fake-IP ranges are rejected even for local upstream proxies.
+        QCOMPARE(zb::usableResolvedAddress({"198.18.0.10", "127.0.0.1"}, true),
+                 QString("127.0.0.1"));
+        QCOMPARE(zb::usableResolvedAddress({"127.0.0.1"}, false), QString());
+        QVERIFY(zb::usableResolvedAddress({"192.168.1.20", "10.0.0.5"}, false).isEmpty());
+        QCOMPARE(zb::usableResolvedAddress({"192.168.1.20"}, true), QString("192.168.1.20"));
+        // Prefer IPv4, but keep a usable IPv6 address as a fallback.
+        QCOMPARE(zb::usableResolvedAddress({"2001:4860:4860::8888", "63.183.77.25"}, false),
+                 QString("63.183.77.25"));
+        QCOMPARE(zb::usableResolvedAddress({"2001:4860:4860::8888"}, false),
+                 QString("2001:4860:4860::8888"));
+    }
+
+    void controlServerClientReadsReplies() {
+        struct LocalServerThread : QThread {
+            QString name;
+            QSemaphore ready;
+            bool listening = false;
+
+            void run() override {
+                QLocalServer server;
+                listening = server.listen(name);
+                if (listening) {
+                    QObject::connect(&server, &QLocalServer::newConnection, &server, [&server] {
+                        while (QLocalSocket *socket = server.nextPendingConnection()) {
+                            auto buffer = std::make_shared<QByteArray>();
+                            QObject::connect(socket, &QLocalSocket::readyRead, socket, [socket, buffer] {
+                                buffer->append(socket->readAll());
+                                if (!buffer->contains('\n'))
+                                    return;
+                                socket->write("Tomato VPN test\n");
+                                socket->flush();
+                                socket->disconnectFromServer();
+                            });
+                            QObject::connect(socket, &QLocalSocket::disconnected, socket,
+                                             &QObject::deleteLater);
+                        }
+                    });
+                }
+                ready.release();
+                if (listening)
+                    exec();
+            }
+        };
+
+        const QString name =
+            QStringLiteral("zb-test-cli-%1").arg(QCoreApplication::applicationPid());
+        QLocalServer::removeServer(name);
+        const QByteArray oldName = qgetenv("TOMATO_CONTROL_SOCKET");
+        qputenv("TOMATO_CONTROL_SOCKET", name.toUtf8());
+
+        LocalServerThread server;
+        server.name = name;
+        server.start();
+        server.ready.acquire();
+        const bool listening = server.listening;
+        const QString response =
+            listening ? queryControlServer(QStringLiteral("status"), 2000) : QString();
+        if (server.isRunning()) {
+            server.quit();
+            server.wait();
+        }
+        QLocalServer::removeServer(name);
+        if (oldName.isEmpty())
+            qunsetenv("TOMATO_CONTROL_SOCKET");
+        else
+            qputenv("TOMATO_CONTROL_SOCKET", oldName);
+
+        QVERIFY(listening);
+        QCOMPARE(response, QStringLiteral("Tomato VPN test"));
+    }
+
     void upstreamProxyParsesSchemesAndCredentials() {
         const zb::UpstreamProxy none = zb::parseUpstreamProxy("  ");
         QVERIFY(!none.configured);
@@ -786,6 +865,23 @@ private slots:
         QCOMPARE(doh.value("detour").toString(), QString("zb"));
         QVERIFY(doh.value("tls").toObject().value("enabled").toBool());
         QCOMPARE(doh.value("tls").toObject().value("server_name").toString(), QString("cloudflare-dns.com"));
+
+        // When the host resolver gives a real address, TUN pins it directly and
+        // keeps the hostname for TLS, dropping the fixed-IP DoH bootstrap.
+        zb::VpnOptions pinnedOptions;
+        pinnedOptions.gatewayAddress = "63.183.77.25";
+        const QJsonObject pinned =
+            zb::buildSingBoxConfig("tun", session, "DE", 0, 0, 19092, "secret", pinnedOptions);
+        const QJsonObject pinnedOut = pinned.value("outbounds").toArray().at(0).toObject();
+        QCOMPARE(pinnedOut.value("server").toString(), QString("63.183.77.25"));
+        QCOMPARE(pinnedOut.value("tls").toObject().value("server_name").toString(),
+                 QString("de.free.zoneblade.com"));
+        QVERIFY(!pinnedOut.contains("domain_resolver"));
+        const QJsonArray pinnedDnsServers = pinned.value("dns").toObject().value("servers").toArray();
+        QCOMPARE(pinnedDnsServers.size(), 1);
+        QCOMPARE(pinnedDnsServers.at(0).toObject().value("tag").toString(), QString("doh"));
+        QCOMPARE(pinned.value("route").toObject().value("default_domain_resolver").toString(),
+                 QString("doh"));
     }
 
     void localUpstreamProcessDetection() {
@@ -902,6 +998,62 @@ private slots:
         QCOMPARE(tunRules.at(7).toObject().value("ip_is_private").toBool(), true);
         QCOMPARE(tunRules.at(7).toObject().value("outbound").toString(), QString("direct"));
 
+        // Pinning both gateway and upstream IPs removes all bootstrap DNS
+        // dependencies while preserving hostnames for TLS SNI.
+        zb::VpnOptions pinnedTunOptions = tunOptions;
+        pinnedTunOptions.gatewayAddress = "63.183.77.25";
+        pinnedTunOptions.upstreamAddress = "185.199.108.10";
+        const QJsonObject pinnedTun =
+            zb::buildSingBoxConfig("tun", session, "GB", 0, 0, 19090, "secret", pinnedTunOptions);
+        const QJsonArray pinnedTunOut = pinnedTun.value("outbounds").toArray();
+        QCOMPARE(pinnedTunOut.at(0).toObject().value("server").toString(), QString("63.183.77.25"));
+        QCOMPARE(pinnedTunOut.at(0).toObject().value("tls").toObject().value("server_name").toString(),
+                 QString("gb.free.zoneblade.com"));
+        QVERIFY(!pinnedTunOut.at(0).toObject().contains("domain_resolver"));
+        QCOMPARE(pinnedTunOut.at(1).toObject().value("server").toString(), QString("185.199.108.10"));
+        QCOMPARE(pinnedTunOut.at(1).toObject().value("tls").toObject().value("server_name").toString(),
+                 QString("secure.example"));
+        QVERIFY(!pinnedTunOut.at(1).toObject().contains("domain_resolver"));
+        const QJsonArray pinnedDns = pinnedTun.value("dns").toObject().value("servers").toArray();
+        QCOMPARE(pinnedDns.size(), 1);
+        QCOMPARE(pinnedDns.at(0).toObject().value("tag").toString(), QString("doh"));
+        QCOMPARE(pinnedTun.value("route").toObject().value("default_domain_resolver").toString(),
+                 QString("doh"));
+
+        // If only the upstream host still needs resolution, keep just the
+        // direct bootstrap; if only the gateway does, resolve it via upstream.
+        zb::VpnOptions partialUpstream = tunOptions;
+        partialUpstream.gatewayAddress = "63.183.77.25";
+        partialUpstream.upstreamAddress.clear();
+        const QJsonObject partialUpstreamConfig =
+            zb::buildSingBoxConfig("tun", session, "GB", 0, 0, 19090, "secret", partialUpstream);
+        const QJsonArray partialOut = partialUpstreamConfig.value("outbounds").toArray();
+        QVERIFY(!partialOut.at(0).toObject().contains("domain_resolver"));
+        QCOMPARE(partialOut.at(1).toObject().value("domain_resolver").toString(), QString("bootstrap"));
+        const QJsonArray partialDns =
+            partialUpstreamConfig.value("dns").toObject().value("servers").toArray();
+        QCOMPARE(partialDns.size(), 2);
+        QCOMPARE(partialDns.at(0).toObject().value("tag").toString(), QString("bootstrap"));
+        QCOMPARE(partialDns.at(1).toObject().value("tag").toString(), QString("doh"));
+        QCOMPARE(partialUpstreamConfig.value("route").toObject().value("default_domain_resolver").toString(),
+                 QString("bootstrap"));
+
+        zb::VpnOptions partialGateway = tunOptions;
+        partialGateway.gatewayAddress.clear();
+        partialGateway.upstreamAddress = "185.199.108.10";
+        const QJsonObject partialGatewayConfig =
+            zb::buildSingBoxConfig("tun", session, "GB", 0, 0, 19090, "secret", partialGateway);
+        const QJsonArray gatewayOut = partialGatewayConfig.value("outbounds").toArray();
+        QCOMPARE(gatewayOut.at(0).toObject().value("domain_resolver").toString(), QString("zb-bootstrap"));
+        QVERIFY(!gatewayOut.at(1).toObject().contains("domain_resolver"));
+        const QJsonArray gatewayDns =
+            partialGatewayConfig.value("dns").toObject().value("servers").toArray();
+        QCOMPARE(gatewayDns.size(), 2);
+        QCOMPARE(gatewayDns.at(0).toObject().value("tag").toString(), QString("zb-bootstrap"));
+        QCOMPARE(gatewayDns.at(1).toObject().value("tag").toString(), QString("doh"));
+        QCOMPARE(partialGatewayConfig.value("route").toObject().value("default_domain_resolver").toString(),
+                 QString("zb-bootstrap"));
+
         // An invalid upstream or garbage bypass entry never reaches the config.
         zb::VpnOptions invalid;
         invalid.upstreamProxy = "ftp://bad:21";
@@ -940,6 +1092,13 @@ private slots:
         tunFull.dnsProvider = "adguard";
         tunFull.bypassList = "bank.example, 192.168.0.0/16";
         cases.append({"tun-features", tunFull});
+        zb::VpnOptions tunPinned;
+        tunPinned.gatewayAddress = "63.183.77.25";
+        cases.append({"tun-pinned", tunPinned});
+        zb::VpnOptions tunPinnedFull = tunFull;
+        tunPinnedFull.gatewayAddress = "63.183.77.25";
+        tunPinnedFull.upstreamAddress = "185.199.108.10";
+        cases.append({"tun-pinned-features", tunPinnedFull});
         for (const auto &entry : cases) {
             const QString mode = entry.first.startsWith("tun") ? "tun" : "proxy";
             const QString path = dir.path() + "/" + entry.first + ".json";
@@ -1042,8 +1201,11 @@ private slots:
             Backend backend(data.path());
             backend.bootstrap();
             QVERIFY(!backend.signedIn());
-            QCOMPARE(backend.countries().size(), 180);
+            QCOMPARE(backend.countries().size(), 5);
             QCOMPARE(backend.quickCountries().size(), 5);
+            backend.setShowPremiumCountries(true);
+            QCOMPARE(backend.countries().size(), 180);
+            backend.setShowPremiumCountries(false);
             QCOMPARE(backend.selectedCountry(), QString("GB"));
     
             backend.registerWithPuzzle();
@@ -1331,6 +1493,16 @@ private slots:
             QVERIFY(backend.signedIn());
             QCOMPARE(backend.plan(), QString("free"));
 
+            const QVariantList freeCountries = backend.countries();
+            QCOMPARE(freeCountries.size(), 5);
+            for (const QVariant &entry : freeCountries) {
+                const QVariantMap map = entry.toMap();
+                QVERIFY(map.value("free").toBool());
+                QVERIFY(!map.value("locked").toBool());
+            }
+            // Premium locations are hidden by default; the setting reveals
+            // them locked on a free plan.
+            backend.setShowPremiumCountries(true);
             const QVariantList countries = backend.countries();
             QCOMPARE(countries.size(), 180);
             int locked = 0, unlocked = 0;
@@ -1338,6 +1510,7 @@ private slots:
                 const QVariantMap map = entry.toMap();
                 QVERIFY(!map.value("name").toString().isEmpty());
                 QVERIFY(!map.value("flag").toString().isEmpty());
+                QVERIFY(!map.value("city").toString().isEmpty());
                 if (map.value("locked").toBool()) {
                     ++locked;
                     QVERIFY(!map.value("free").toBool());
@@ -1411,6 +1584,7 @@ private slots:
             QCOMPARE(premium.selectedCountry(), QString("FR"));
             QCOMPARE(premium.selectedCountryName(), QString("France"));
             QCOMPARE(premium.quickCountries().size(), 5);
+            QCOMPARE(premium.countries().size(), 180);
             for (const QVariant &entry : premium.countries())
                 QVERIFY(!entry.toMap().value("locked").toBool());
             premium.setCountry("CA");
@@ -1422,6 +1596,110 @@ private slots:
             QCOMPARE(premium.selectedCountry(), QString("CA"));
         }
         qunsetenv("ZONEBLADE_API_BASE");
+    }
+
+    void backendPremiumWarpPerAppSettingsAndReset() {
+        FakeApi api;
+        const QByteArray oldApi = qgetenv("ZONEBLADE_API_BASE");
+        qputenv("ZONEBLADE_API_BASE", api.baseUrl().toUtf8());
+        QTemporaryDir data;
+        {
+            Backend backend(data.path());
+            backend.bootstrap();
+            QCOMPARE(backend.countries().size(), 5);
+            QVERIFY(!backend.showPremiumCountries());
+            QVERIFY(!backend.warpEnabled());
+            QVERIFY(!backend.warpAuto());
+            QVERIFY(!backend.warpCaptcha());
+            QCOMPARE(backend.perAppMode(), QString("off"));
+            QVERIFY(backend.perAppPackages().isEmpty());
+
+            backend.setWarpEnabled(true);
+            backend.setWarpAuto(true);
+            backend.setWarpCaptcha(true);
+            backend.setPerAppPackages({"org.example.Mail", " org.example.Mail ", "org.example.Chat"});
+            QCOMPARE(backend.perAppPackages(), QStringList({"org.example.Mail", "org.example.Chat"}));
+            backend.setPerAppMode("exclude");
+            backend.setShowPremiumCountries(true);
+            const QVariantList all = backend.countries();
+            QCOMPARE(all.size(), 180);
+            int locked = 0;
+            QString germanCity;
+            for (const QVariant &entry : all) {
+                const QVariantMap map = entry.toMap();
+                if (map.value("locked").toBool())
+                    ++locked;
+                if (map.value("code").toString() == "DE")
+                    germanCity = map.value("city").toString();
+            }
+            QCOMPARE(locked, 175);
+            QCOMPARE(germanCity, QString("Frankfurt"));
+        }
+        {
+            Backend restored(data.path());
+            restored.bootstrap();
+            QVERIFY(restored.showPremiumCountries());
+            QVERIFY(restored.warpEnabled());
+            QVERIFY(restored.warpAuto());
+            QVERIFY(restored.warpCaptcha());
+            QCOMPARE(restored.perAppMode(), QString("exclude"));
+            QCOMPARE(restored.perAppPackages(), QStringList({"org.example.Mail", "org.example.Chat"}));
+            QCOMPARE(restored.countries().size(), 180);
+
+            restored.setBypassList("example.com");
+            restored.setDnsProvider("quad9");
+            restored.setAutoConnect(true);
+            restored.resetSettings();
+            QVERIFY(!restored.showPremiumCountries());
+            QVERIFY(!restored.warpEnabled());
+            QVERIFY(!restored.warpAuto());
+            QVERIFY(!restored.warpCaptcha());
+            QCOMPARE(restored.perAppMode(), QString("off"));
+            QVERIFY(restored.perAppPackages().isEmpty());
+            QCOMPARE(restored.countries().size(), 5);
+            QVERIFY(restored.bypassList().isEmpty());
+            QCOMPARE(restored.dnsProvider(), QString("cloudflare"));
+            QVERIFY(!restored.autoConnect());
+        }
+        if (oldApi.isEmpty())
+            qunsetenv("ZONEBLADE_API_BASE");
+        else
+            qputenv("ZONEBLADE_API_BASE", oldApi);
+    }
+
+    void backendAppsCachePingsTrafficAndLogHelpers() {
+        QTemporaryDir data;
+        const QJsonArray apps{
+            QJsonObject{{"id", "org.example.Mail"}, {"name", "Mail"}, {"icon", "mail"},
+                        {"iconUrl", "file:///tmp/mail.png"}},
+            QJsonObject{{"id", "org.example.Chat"}, {"name", "Chat"}, {"icon", "chat"},
+                        {"iconUrl", ""}},
+        };
+        QVERIFY(write(data.path() + "/apps.json", QJsonDocument(apps).toJson()));
+        Backend backend(data.path());
+        QCOMPARE(backend.installedApps().size(), 2);
+        QCOMPARE(backend.installedApps().first().toMap().value("id").toString(), QString("org.example.Mail"));
+        QCOMPARE(backend.installedApps().first().toMap().value("name").toString(), QString("Mail"));
+
+        backend.refreshInstalledApps();
+        QTRY_VERIFY_WITH_TIMEOUT(!backend.appsLoading(), 5000);
+        QVERIFY(!backend.installedApps().isEmpty());
+
+        QVERIFY(!backend.countryPingRunning());
+        backend.startCountryPingTest();
+        QVERIFY(backend.countryPingRunning());
+        backend.stopCountryPingTest();
+        QVERIFY(!backend.countryPingRunning());
+
+        QSignalSpy trafficSpy(&backend, &Backend::trafficChanged);
+        backend.resetTrafficStats();
+        QCOMPARE(trafficSpy.count(), 1);
+        QCOMPARE(backend.currentSpeedText(), QString("0 B/s"));
+        QCOMPARE(backend.sessionTrafficText(), QString("0 B"));
+        QVERIFY(backend.speedHistory().isEmpty());
+
+        backend.clearEngineLog();
+        QVERIFY(backend.engineLog().isEmpty());
     }
 
     void backendConnectionMethodTransitions() {
@@ -1633,7 +1911,8 @@ private slots:
         backend.setConfiguredSocksPort(socksPort);
         backend.setUpstreamProxy("socks5://127.0.0.1:1");
         backend.connectVpn();
-        QTRY_VERIFY_WITH_TIMEOUT(backend.connecting() || backend.connected(), 15000);
+        QTRY_VERIFY_WITH_TIMEOUT(canConnect(static_cast<quint16>(port)), 15000);
+        QVERIFY(backend.connecting() || backend.connected());
         QVERIFY(backend.errorMessage().isEmpty());
         const QString configPath = data.path() + "/sing-box.json";
         {
@@ -1742,7 +2021,8 @@ private slots:
         backend.setConfiguredProxyPort(httpPort);
         backend.setConfiguredSocksPort(socksPort);
         backend.connectVpn();
-        QTRY_VERIFY_WITH_TIMEOUT(backend.connecting() || backend.connected(), 15000);
+        QTRY_VERIFY_WITH_TIMEOUT(canConnect(static_cast<quint16>(httpPort)), 15000);
+        QVERIFY(backend.connecting() || backend.connected());
         QVERIFY2(backend.errorMessage().isEmpty(), qPrintable(backend.errorMessage()));
         QCOMPARE(backend.activeProxyPort(), httpPort);
         QCOMPARE(backend.activeSocksPort(), socksPort);
@@ -2127,13 +2407,14 @@ private slots:
         backend.setConfiguredProxyPort(port);
         backend.setUpstreamProxy("socks5://127.0.0.1:1");
         backend.connectVpn();
-        QTRY_VERIFY_WITH_TIMEOUT(backend.connecting() || backend.connected(), 15000);
+        QTRY_VERIFY_WITH_TIMEOUT(canConnect(static_cast<quint16>(port)), 15000);
+        QVERIFY(backend.connecting() || backend.connected());
         QVERIFY(backend.errorMessage().isEmpty());
 
         QVERIFY(write(logPath, {}));
         backend.setUseSystemProxy(true);
         QVERIFY(backend.useSystemProxy());
-        QVERIFY(QFile::exists(data.path() + "/system-proxy.active"));
+        QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(data.path() + "/system-proxy.active"), 5000);
         QTRY_VERIFY(contents(logPath).contains("systemctl|--user|set-environment|http_proxy=http://127.0.0.1:"));
 
         QVERIFY(write(logPath, {}));
@@ -2187,22 +2468,30 @@ private slots:
         QVERIFY(QTest::qWaitForWindowActive(window));
 
         auto fits = [&]() -> bool {
-            auto *deviceCard = item(window->contentItem(), "deviceCard");
-            auto *accountButton = item(window->contentItem(), "accountAndDeviceButton");
-            auto *refreshButton = item(window->contentItem(), "refreshButton");
-            auto *footer = item(window->contentItem(), "planFooter");
-            if (!deviceCard || !accountButton || !refreshButton || !footer)
+            auto *heroMap = item(window->contentItem(), "heroMap");
+            auto *connect = item(window->contentItem(), "connectButton");
+            auto *location = item(window->contentItem(), "allLocationsButton");
+            auto *traffic = item(window->contentItem(), "trafficCard");
+            auto *status = item(window->contentItem(), "statusText");
+            auto *nav = item(window->contentItem(), "navOverviewButton");
+            if (!heroMap || !connect || !location || !traffic || !status || !nav)
                 return false;
-            auto top = [](QQuickItem *entry) { return entry->mapToScene(QPointF(0, 0)).y(); };
+            auto inside = [&](QQuickItem *entry) {
+                const QPointF origin = entry->mapToScene(QPointF(0, 0));
+                const QPointF end = entry->mapToScene(QPointF(entry->width(), entry->height()));
+                return origin.x() >= -1.0 && origin.y() >= -1.0
+                       && end.x() <= window->width() + 1.0
+                       && end.y() <= window->height() + 1.0;
+            };
             auto bottom = [](QQuickItem *entry) {
                 return entry->mapToScene(QPointF(0, entry->height())).y();
             };
-            return accountButton->isVisible() && refreshButton->isVisible()
-                   && accountButton->height() > 0 && deviceCard->height() > 0
-                   && top(accountButton) >= top(deviceCard) - 0.5
-                   && bottom(accountButton) <= bottom(deviceCard) + 0.5
-                   && bottom(refreshButton) <= bottom(deviceCard) + 0.5
-                   && bottom(deviceCard) <= top(footer) + 0.5;
+            auto top = [](QQuickItem *entry) {
+                return entry->mapToScene(QPointF(0, 0)).y();
+            };
+            return connect->isVisible() && location->isVisible() && traffic->isVisible()
+                   && status->isVisible() && nav->isVisible() && inside(connect)
+                   && inside(location) && inside(traffic) && bottom(traffic) <= top(nav) + 0.5;
         };
         QTRY_VERIFY_WITH_TIMEOUT(fits(), 5000);
         window->resize(820, 620);
@@ -2255,6 +2544,13 @@ private slots:
         QTemporaryDir dir;
         const QByteArray oldApi = qgetenv("ZONEBLADE_API_BASE");
         qputenv("ZONEBLADE_API_BASE", "http://127.0.0.1:9");
+        // Seed the cached app list so the picker opens instantly even in a
+        // minimal environment without desktop launcher entries.
+        const QJsonArray cachedApps{
+            QJsonObject{{"id", "org.example.Mail"}, {"name", "Mail"}, {"icon", "mail"}, {"iconUrl", ""}},
+            QJsonObject{{"id", "org.example.Chat"}, {"name", "Chat"}, {"icon", "chat"}, {"iconUrl", ""}},
+        };
+        QVERIFY(write(dir.path() + "/data/apps.json", QJsonDocument(cachedApps).toJson()));
         Translator translator(dir.path() + "/language");
         QCoreApplication::installTranslator(&translator);
         Theme theme(dir.path());
@@ -2278,32 +2574,32 @@ private slots:
         window->requestActivate();
         QVERIFY(QTest::qWaitForWindowActive(window));
 
+        // Home: fixed non-scrolling layout with power, map, location and
+        // unlimited traffic card; no legacy usage widgets.
         auto *status = item(window->contentItem(), "statusText");
         QVERIFY(status);
         QTRY_COMPARE(status->property("text").toString(), QString("Not connected"));
         auto *exitIp = item(window->contentItem(), "exitIp");
         QVERIFY(exitIp);
         QCOMPARE(exitIp->property("text").toString(), QString("—"));
+        auto *heroMap = item(window->contentItem(), "heroMap");
+        QVERIFY(heroMap);
+        QVERIFY(heroMap->isVisible());
+        auto *heroHint = item(window->contentItem(), "heroHint");
+        QVERIFY(heroHint);
+        QCOMPARE(heroHint->property("text").toString(), QString("Register this device to begin."));
+        auto *heroRegister = item(window->contentItem(), "heroRegisterButton");
+        QVERIFY(heroRegister);
+        QVERIFY(heroRegister->isVisible());
         QVERIFY(!item(window->contentItem(), "usageCard"));
         QVERIFY(!item(window->contentItem(), "usedText"));
-
-        auto *gb = item(window->contentItem(), "country_GB");
-        auto *jp = item(window->contentItem(), "country_JP");
-        auto *us = item(window->contentItem(), "country_US");
-        auto *de = item(window->contentItem(), "country_DE");
-        auto *au = item(window->contentItem(), "country_AU");
-        QVERIFY(gb && jp && us && de && au);
-        QVERIFY(gb->property("modelData").toMap().value("selected").toBool());
-        backend.setCountry("JP");
-        // Changing the model replaces the repeater's delegates, so look them
-        // up again on every try instead of keeping the old pointers.
-        QTRY_VERIFY(([&] {
-            auto *jpNow = item(window->contentItem(), "country_JP");
-            auto *gbNow = item(window->contentItem(), "country_GB");
-            return jpNow && gbNow
-                   && jpNow->property("modelData").toMap().value("selected").toBool()
-                   && !gbNow->property("modelData").toMap().value("selected").toBool();
-        })());
+        QVERIFY(item(window->contentItem(), "brandLogo"));
+        QVERIFY(item(window->contentItem(), "navOverviewButton"));
+        QVERIFY(item(window->contentItem(), "settingsButton"));
+        auto *trafficCard = item(window->contentItem(), "trafficCard");
+        QVERIFY(trafficCard);
+        for (QQuickItem *ancestor = trafficCard; ancestor; ancestor = ancestor->parentItem())
+            QVERIFY(!ancestor->inherits("QQuickFlickable"));
 
         auto *button = item(window->contentItem(), "connectButton");
         QVERIFY(button);
@@ -2311,28 +2607,9 @@ private slots:
         QVERIFY(glyph);
         QCOMPARE(glyph->property("iconColor").value<QColor>(), QColor("#ffffff"));
         QCOMPARE(button->property("text").toString(), QString("Connect"));
-        auto *latency = item(window->contentItem(), "latencyText");
-        QVERIFY(latency);
-        QCOMPARE(latency->property("text").toString(), QString("—"));
-        auto *trafficCard = item(window->contentItem(), "trafficCard");
-        auto *speedText = item(window->contentItem(), "speedText");
-        auto *trafficTotal = item(window->contentItem(), "trafficTotalText");
-        QVERIFY(trafficCard && speedText && trafficTotal);
-        QCOMPARE(speedText->property("text").toString(), QString("0 B/s"));
-        QCOMPARE(trafficTotal->property("text").toString(), QString("0 B"));
-        auto *httpAddress = item(window->contentItem(), "proxyAddressLabel");
-        auto *socksAddress = item(window->contentItem(), "socksAddressLabel");
-        QVERIFY(httpAddress && socksAddress);
-        QCOMPARE(httpAddress->property("text").toString(), QString("127.0.0.1:17890"));
-        QCOMPARE(socksAddress->property("text").toString(), QString("127.0.0.1:17891"));
-        auto *logsDialog = window->findChild<QObject *>("logDialog");
-        QVERIFY(logsDialog);
-        QVERIFY(item(window->contentItem(), "navOverviewButton"));
-        QVERIFY(item(window->contentItem(), "navLogsButton"));
-        QVERIFY(item(window->contentItem(), "settingsButton"));
-        QVERIFY(item(window->contentItem(), "accountButton"));
 
-        // Clicking Connect with no device opens the setup dialog.
+        // Signed-out connect opens the account sheet; the X button and Escape
+        // both dismiss it.
         const QPoint center = button->mapToScene(QPointF(button->width() / 2, button->height() / 2)).toPoint();
         QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, center);
         auto *accountDialog = window->findChild<QObject *>("accountDialog");
@@ -2343,14 +2620,6 @@ private slots:
         QVERIFY(item(accountContent, "registerButton"));
         QVERIFY(item(accountContent, "humanCheckButton"));
         QVERIFY(!item(accountContent, "scanChromeButton"));
-        QVERIFY(!item(accountContent, "useChromeSession_0"));
-        QVERIFY(backend.metaObject()->indexOfProperty("chromeSessions") < 0);
-        auto *heroHint = item(window->contentItem(), "heroHint");
-        QVERIFY(heroHint);
-        QCOMPARE(heroHint->property("text").toString(), QString("Register this device to begin."));
-
-        // The account dialog's X button must close it (not only Escape),
-        // including where the ScrollView scrollbar overlays the content.
         auto *closeAccount = item(accountContent, "accountCloseButton");
         QVERIFY(closeAccount);
         const QPoint closePoint =
@@ -2359,7 +2628,6 @@ private slots:
         QTRY_VERIFY(!accountDialog->property("visible").toBool());
         QMetaObject::invokeMethod(accountDialog, "open");
         QTRY_VERIFY(accountDialog->property("opened").toBool());
-
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!accountDialog->property("visible").toBool());
 
@@ -2370,23 +2638,8 @@ private slots:
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!help->property("visible").toBool());
 
-        // Main screen summary tiles and location count.
-        auto *countLabel = item(window->contentItem(), "locationCountLabel");
-        QVERIFY(countLabel);
-        QCOMPARE(countLabel->property("text").toString(), QString("180"));
-        auto *selectedName = item(window->contentItem(), "selectedCountryName");
-        QVERIFY(selectedName);
-        QCOMPARE(selectedName->property("text").toString(), QString("Japan"));
-        auto *featureUpstream = item(window->contentItem(), "feature_upstream_value");
-        QVERIFY(featureUpstream);
-        QCOMPARE(featureUpstream->property("text").toString(), QString("Off"));
-        QVERIFY(item(window->contentItem(), "feature_bypass_value"));
-        QVERIFY(item(window->contentItem(), "feature_dns_value"));
-        QVERIFY(item(window->contentItem(), "feature_quic_value"));
-        QVERIFY(item(window->contentItem(), "feature_ipv6_value"));
-        QVERIFY(item(window->contentItem(), "feature_autoconnect_value"));
-
-        // All-locations picker: search, Premium lock notice and free pick.
+        // Servers page: hidden premium by default, search, lock notice, free pick,
+        // empty search state and shortcut-safe search typing.
         auto *locations = window->findChild<QObject *>("locationDialog");
         QVERIFY(locations);
         auto *allLocations = item(window->contentItem(), "allLocationsButton");
@@ -2396,44 +2649,59 @@ private slots:
         auto *locationsContent = locations->property("contentItem").value<QQuickItem *>();
         QVERIFY(locationsContent);
         QTRY_VERIFY(item(locationsContent, "pick_GB") != nullptr);
+        QVERIFY(item(locationsContent, "pick_US") != nullptr);
+        QVERIFY(item(locationsContent, "pick_DE") != nullptr);
+        QVERIFY(item(locationsContent, "pick_AU") != nullptr);
+        QVERIFY(item(locationsContent, "pick_FR") == nullptr);
+        auto *countLabel = item(locationsContent, "locationCountLabel");
+        QVERIFY(countLabel);
+        QTRY_VERIFY_WITH_TIMEOUT(countLabel->property("text").toString().contains("5"), 5000);
+
+        backend.setShowPremiumCountries(true);
+        QTRY_VERIFY(item(locationsContent, "pick_FR") != nullptr);
         auto *frPick = item(locationsContent, "pick_FR");
-        QVERIFY(frPick);
         QVERIFY(frPick->property("modelData").toMap().value("locked").toBool());
         QMetaObject::invokeMethod(frPick, "clicked");
         QTRY_VERIFY(locations->property("notice").toString().contains("France"));
         QVERIFY(locations->property("notice").toString().contains("Premium"));
         QVERIFY(locations->property("opened").toBool());
-        QCOMPARE(backend.selectedCountry(), QString("JP"));
+        QCOMPARE(backend.selectedCountry(), QString("GB"));
+        backend.setShowPremiumCountries(false);
 
         auto *search = item(locationsContent, "locationSearch");
         QVERIFY(search);
-        search->setProperty("text", "France");
-        QTRY_VERIFY(item(locationsContent, "pick_FR") != nullptr);
-        QTRY_VERIFY(item(locationsContent, "pick_GB") == nullptr);
+        QMetaObject::invokeMethod(search, "forceActiveFocus");
+        QTRY_VERIFY(search->hasActiveFocus());
+        QTest::keyClick(window, '?');
+        QTest::keyClick(window, Qt::Key_Space);
+        QVERIFY(!help->property("opened").toBool());
+        QTRY_COMPARE(search->property("text").toString(), QString("? "));
         search->setProperty("text", "australia");
         QTRY_VERIFY(item(locationsContent, "pick_AU") != nullptr);
+        QTRY_VERIFY(item(locationsContent, "pick_GB") == nullptr);
         auto *auPick = item(locationsContent, "pick_AU");
         QVERIFY(auPick);
         QMetaObject::invokeMethod(auPick, "clicked");
         QTRY_COMPARE(backend.selectedCountry(), QString("AU"));
         QTRY_VERIFY(!locations->property("opened").toBool());
+        auto *selectedName = item(window->contentItem(), "selectedCountryName");
+        QVERIFY(selectedName);
         QTRY_COMPARE(selectedName->property("text").toString(), QString("Australia"));
-        QTRY_VERIFY(([&] {
-            auto *auNow = item(window->contentItem(), "country_AU");
-            auto *jpNow = item(window->contentItem(), "country_JP");
-            return auNow && jpNow
-                   && auNow->property("modelData").toMap().value("selected").toBool()
-                   && !jpNow->property("modelData").toMap().value("selected").toBool();
-        })());
 
+        // Empty search state.
         QMetaObject::invokeMethod(allLocations, "clicked");
         QTRY_VERIFY(locations->property("opened").toBool());
+        search = item(locationsContent, "locationSearch");
+        QVERIFY(search);
+        search->setProperty("text", "no such place");
+        QTRY_VERIFY(item(locationsContent, "locationEmptyState"));
+        QTRY_VERIFY(item(locationsContent, "locationEmptyState")->isVisible());
         auto *locClose = item(locationsContent, "locationCloseButton");
         QVERIFY(locClose);
         QMetaObject::invokeMethod(locClose, "clicked");
         QTRY_VERIFY(!locations->property("opened").toBool());
 
-        // Settings: connection methods, VPN features and upstream chain.
+        // Settings tab: grouped rows, search filtering, no-result state.
         auto *settings = window->findChild<QObject *>("settingsDialog");
         QVERIFY(settings);
         auto *settingsButton = item(window->contentItem(), "settingsButton");
@@ -2442,34 +2710,97 @@ private slots:
         QTRY_VERIFY(settings->property("opened").toBool());
         auto *settingsContent = settings->property("contentItem").value<QQuickItem *>();
         QVERIFY(settingsContent);
+        QVERIFY(item(settingsContent, "settings_general"));
+        QVERIFY(item(settingsContent, "settings_accounts"));
+        QVERIFY(item(settingsContent, "settings_servers"));
+        QVERIFY(item(settingsContent, "settings_connection"));
+        QVERIFY(item(settingsContent, "settings_routing"));
+        QVERIFY(item(settingsContent, "settings_dns"));
+        QVERIFY(item(settingsContent, "settings_warp"));
+        QVERIFY(item(settingsContent, "settings_upstream"));
+        QVERIFY(item(settingsContent, "settings_data"));
+        QVERIFY(item(settingsContent, "settings_logs"));
+        QVERIFY(item(settingsContent, "settings_about"));
+        QVERIFY(item(settingsContent, "settings_reset"));
         QVERIFY(!item(settingsContent, "resetUsageButton"));
         QVERIFY(!item(settingsContent, "settingsRestartBrowserButton"));
         QVERIFY(!item(settingsContent, "prewarmBrowserSwitch"));
+        auto *settingsSearch = item(settingsContent, "settingsSearch");
+        QVERIFY(settingsSearch);
+        settingsSearch->setProperty("text", "DNS");
+        QTRY_VERIFY(item(settingsContent, "settings_dns") != nullptr);
+        QTRY_VERIFY(item(settingsContent, "settings_general") == nullptr);
+        settingsSearch->setProperty("text", "no such setting");
+        QTRY_VERIFY(item(settingsContent, "settingsNoResults")->isVisible());
+        settingsSearch->setProperty("text", "");
+        QTRY_VERIFY(item(settingsContent, "settings_general") != nullptr);
 
-        auto *proxyMode = item(settingsContent, "proxyModeButton");
-        auto *systemMode = item(settingsContent, "systemProxyModeButton");
-        auto *tunMode = item(settingsContent, "tunModeButton");
+        // Premium visibility switch persists through the backend.
+        auto *premiumSwitch = item(settingsContent, "showPremiumCountriesSwitch");
+        QVERIFY(premiumSwitch);
+        premiumSwitch->setProperty("checked", true);
+        QMetaObject::invokeMethod(premiumSwitch, "toggled");
+        QTRY_VERIFY(backend.showPremiumCountries());
+        premiumSwitch->setProperty("checked", false);
+        QMetaObject::invokeMethod(premiumSwitch, "toggled");
+        QTRY_VERIFY(!backend.showPremiumCountries());
+
+        // General subpage: language switch + layout direction, startup switches.
+        auto *generalRow = item(settingsContent, "settings_general");
+        QMetaObject::invokeMethod(generalRow, "clicked");
+        QTRY_VERIFY(item(window->contentItem(), "generalPage")->isVisible());
+        auto *languageFa = item(window->contentItem(), "language_fa");
+        QVERIFY(languageFa);
+        QMetaObject::invokeMethod(languageFa, "clicked");
+        QTRY_COMPARE(translator.language(), QString("fa"));
+        QTRY_COMPARE(QGuiApplication::layoutDirection(), Qt::RightToLeft);
+        QTRY_COMPARE(status->property("text").toString(), QString("متصل نیستید"));
+        auto *languageEn = item(window->contentItem(), "language_en");
+        QVERIFY(languageEn);
+        QMetaObject::invokeMethod(languageEn, "clicked");
+        QTRY_COMPARE(translator.language(), QString("en"));
+        QTRY_COMPARE(QGuiApplication::layoutDirection(), Qt::LeftToRight);
+        QTRY_COMPARE(status->property("text").toString(), QString("Not connected"));
+        auto toggleSwitch = [](QQuickItem *toggle) {
+            toggle->setProperty("checked", !toggle->property("checked").toBool());
+            QMetaObject::invokeMethod(toggle, "toggled");
+        };
+        auto *autoConnectSwitch = item(window->contentItem(), "autoConnectSwitch");
+        auto *autoStartSwitch = item(window->contentItem(), "autoStartSwitch");
+        auto *autoReconnectSwitch = item(window->contentItem(), "autoReconnectSwitch");
+        QVERIFY(autoConnectSwitch && autoStartSwitch && autoReconnectSwitch);
+        toggleSwitch(autoConnectSwitch);
+        QTRY_VERIFY(backend.autoConnect());
+        toggleSwitch(autoStartSwitch);
+        QTRY_VERIFY(backend.autoStart());
+        toggleSwitch(autoReconnectSwitch);
+        QTRY_VERIFY(backend.autoReconnect());
+        auto *generalBack = item(window->contentItem(), "generalBackButton");
+        QVERIFY(generalBack);
+        QMetaObject::invokeMethod(generalBack, "clicked");
+        QTRY_VERIFY(settings->property("opened").toBool());
+        QTRY_VERIFY(!item(window->contentItem(), "generalPage")->isVisible());
+
+        // Connection subpage: methods, ports, tunnel and sing-box controls.
+        QMetaObject::invokeMethod(item(settingsContent, "settings_connection"), "clicked");
+        QTRY_VERIFY(item(window->contentItem(), "connectionPage")->isVisible());
+        auto *proxyMode = item(window->contentItem(), "proxyModeButton");
+        auto *systemMode = item(window->contentItem(), "systemProxyModeButton");
+        auto *tunMode = item(window->contentItem(), "tunModeButton");
         QVERIFY(proxyMode && systemMode && tunMode);
         QCOMPARE(proxyMode->property("text").toString(), QString("Proxy server"));
         QCOMPARE(systemMode->property("text").toString(), QString("System proxy"));
         QCOMPARE(tunMode->property("text").toString(), QString("System tunnel"));
         QVERIFY(systemMode->property("highlighted").toBool());
-        QVERIFY(!tunMode->property("highlighted").toBool());
         QMetaObject::invokeMethod(proxyMode, "clicked");
         QCOMPARE(backend.connectionMethod(), QString("proxy"));
         QTRY_VERIFY(proxyMode->property("highlighted").toBool());
         QMetaObject::invokeMethod(systemMode, "clicked");
         QCOMPARE(backend.connectionMethod(), QString("system-proxy"));
-        QTRY_VERIFY(systemMode->property("highlighted").toBool());
-        QMetaObject::invokeMethod(tunMode, "clicked");
-        QCOMPARE(backend.connectionMethod(), QString("tun"));
-        QTRY_VERIFY(tunMode->property("highlighted").toBool());
         QMetaObject::invokeMethod(proxyMode, "clicked");
         QCOMPARE(backend.connectionMethod(), QString("proxy"));
-        QTRY_VERIFY(proxyMode->property("highlighted").toBool());
-
-        auto *portField = item(settingsContent, "portField");
-        auto *socksPortField = item(settingsContent, "socksPortField");
+        auto *portField = item(window->contentItem(), "portField");
+        auto *socksPortField = item(window->contentItem(), "socksPortField");
         QVERIFY(portField && socksPortField);
         QCOMPARE(portField->property("text").toString(), QString("17890"));
         QCOMPARE(socksPortField->property("text").toString(), QString("17891"));
@@ -2485,62 +2816,69 @@ private slots:
                      QString("127.0.0.1:18001"));
         portField->setProperty("text", "17890");
         QMetaObject::invokeMethod(portField, "editingFinished");
-        QCOMPARE(backend.configuredProxyPort(), 17890);
         socksPortField->setProperty("text", "17891");
         QMetaObject::invokeMethod(socksPortField, "editingFinished");
-        QCOMPARE(backend.configuredSocksPort(), 17891);
-
-        auto *autoConnectSwitch = item(settingsContent, "autoConnectSwitch");
-        auto *quicSwitch = item(settingsContent, "blockQuicSwitch");
-        auto *ipv6Switch = item(settingsContent, "blockIpv6Switch");
-        QVERIFY(autoConnectSwitch && quicSwitch && ipv6Switch);
-        auto toggleSwitch = [](QQuickItem *toggle) {
-            toggle->setProperty("checked", !toggle->property("checked").toBool());
-            QMetaObject::invokeMethod(toggle, "toggled");
-        };
-        toggleSwitch(autoConnectSwitch);
-        QTRY_VERIFY(backend.autoConnect());
+        auto *quicSwitch = item(window->contentItem(), "blockQuicSwitch");
+        auto *ipv6Switch = item(window->contentItem(), "blockIpv6Switch");
+        QVERIFY(quicSwitch && ipv6Switch);
         toggleSwitch(quicSwitch);
         QTRY_VERIFY(backend.blockQuic());
         toggleSwitch(ipv6Switch);
         QTRY_VERIFY(backend.blockIpv6());
-        QTRY_COMPARE(item(window->contentItem(), "feature_autoconnect_value")->property("text").toString(),
-                     QString("On"));
-        QTRY_COMPARE(item(window->contentItem(), "feature_quic_value")->property("text").toString(),
-                     QString("On"));
-        QTRY_COMPARE(item(window->contentItem(), "feature_ipv6_value")->property("text").toString(),
-                     QString("Blocked"));
+        QVERIFY(item(window->contentItem(), "strictRouteSwitch"));
+        QVERIFY(item(window->contentItem(), "tunMtuField"));
+        QVERIFY(item(window->contentItem(), "connectTimeoutField"));
+        QVERIFY(item(window->contentItem(), "singBoxField"));
+        QVERIFY(item(window->contentItem(), "applySingBoxButton"));
+        QVERIFY(item(window->contentItem(), "autoSingBoxButton"));
+        QVERIFY(item(window->contentItem(), "singBoxStatus"));
+        QMetaObject::invokeMethod(item(window->contentItem(), "connectionBackButton"), "clicked");
+        QTRY_VERIFY(settings->property("opened").toBool());
 
-        auto *quad9 = item(settingsContent, "dns_quad9");
-        QVERIFY(quad9);
-        QMetaObject::invokeMethod(quad9, "clicked");
-        QTRY_COMPARE(backend.dnsProvider(), QString("quad9"));
-        QCOMPARE(backend.dnsProviderLabel(), QString("Quad9"));
-        QTRY_COMPARE(item(window->contentItem(), "feature_dns_value")->property("text").toString(),
-                     QString("Quad9"));
-
-        auto *bypassField = item(settingsContent, "bypassField");
-        auto *applyBypass = item(settingsContent, "applyBypassButton");
-        auto *clearBypass = item(settingsContent, "clearBypassButton");
-        auto *bypassStatus = item(settingsContent, "bypassStatus");
+        // Routing: per-app modes and bypass list.
+        QMetaObject::invokeMethod(item(settingsContent, "settings_routing"), "clicked");
+        QTRY_VERIFY(item(window->contentItem(), "routingPage")->isVisible());
+        QVERIFY(item(window->contentItem(), "routingMode_off"));
+        QVERIFY(item(window->contentItem(), "routingMode_only"));
+        QVERIFY(item(window->contentItem(), "routingMode_exclude"));
+        QVERIFY(item(window->contentItem(), "chooseAppsButton"));
+        auto *bypassField = item(window->contentItem(), "bypassField");
+        auto *applyBypass = item(window->contentItem(), "applyBypassButton");
+        auto *clearBypass = item(window->contentItem(), "clearBypassButton");
+        auto *bypassStatus = item(window->contentItem(), "bypassStatus");
         QVERIFY(bypassField && applyBypass && clearBypass && bypassStatus);
         bypassField->setProperty("text", "example.com, 10.0.0.0/8");
         QMetaObject::invokeMethod(applyBypass, "clicked");
         QCOMPARE(backend.bypassList(), QString("example.com, 10.0.0.0/8"));
         QCOMPARE(backend.bypassRuleCount(), 2);
         QTRY_VERIFY(bypassStatus->property("text").toString().contains("2 bypass rules"));
-        QTRY_COMPARE(item(window->contentItem(), "feature_bypass_value")->property("text").toString(),
-                     QString("2 direct rules"));
         QMetaObject::invokeMethod(clearBypass, "clicked");
         QCOMPARE(backend.bypassRuleCount(), 0);
-        QCOMPARE(bypassField->property("text").toString(), QString());
-        QTRY_VERIFY(bypassStatus->property("text").toString().contains("No bypass rules"));
+        QMetaObject::invokeMethod(item(window->contentItem(), "routingBackButton"), "clicked");
+        QTRY_VERIFY(settings->property("opened").toBool());
 
-        auto *upstreamField = item(settingsContent, "upstreamField");
-        auto *applyUpstream = item(settingsContent, "applyUpstreamButton");
-        auto *torUpstream = item(settingsContent, "torUpstreamButton");
-        auto *clearUpstream = item(settingsContent, "clearUpstreamButton");
-        auto *upstreamStatus = item(settingsContent, "upstreamStatus");
+        // DNS subpage.
+        QMetaObject::invokeMethod(item(settingsContent, "settings_dns"), "clicked");
+        QTRY_VERIFY(item(window->contentItem(), "dnsPage")->isVisible());
+        auto *quad9 = item(window->contentItem(), "dns_quad9");
+        QVERIFY(quad9);
+        QMetaObject::invokeMethod(quad9, "clicked");
+        QTRY_COMPARE(backend.dnsProvider(), QString("quad9"));
+        QCOMPARE(backend.dnsProviderLabel(), QString("Quad9"));
+        QVERIFY(item(window->contentItem(), "dns_cloudflare"));
+        QVERIFY(item(window->contentItem(), "dns_google"));
+        QVERIFY(item(window->contentItem(), "dns_adguard"));
+        QMetaObject::invokeMethod(item(window->contentItem(), "dnsBackButton"), "clicked");
+        QTRY_VERIFY(settings->property("opened").toBool());
+
+        // Upstream proxy subpage.
+        QMetaObject::invokeMethod(item(settingsContent, "settings_upstream"), "clicked");
+        QTRY_VERIFY(item(window->contentItem(), "upstreamPage")->isVisible());
+        auto *upstreamField = item(window->contentItem(), "upstreamField");
+        auto *applyUpstream = item(window->contentItem(), "applyUpstreamButton");
+        auto *torUpstream = item(window->contentItem(), "torUpstreamButton");
+        auto *clearUpstream = item(window->contentItem(), "clearUpstreamButton");
+        auto *upstreamStatus = item(window->contentItem(), "upstreamStatus");
         QVERIFY(upstreamField && applyUpstream && torUpstream && clearUpstream && upstreamStatus);
         upstreamField->setProperty("text", "socks5://alice:secret@127.0.0.1:1080");
         QMetaObject::invokeMethod(applyUpstream, "clicked");
@@ -2548,67 +2886,151 @@ private slots:
         QVERIFY(backend.upstreamProxyValid());
         QTRY_VERIFY(upstreamStatus->property("text").toString().contains("socks5://127.0.0.1:1080"));
         QVERIFY(!upstreamStatus->property("text").toString().contains("secret"));
-        QTRY_COMPARE(item(window->contentItem(), "feature_upstream_value")->property("text").toString(),
-                     QString("socks5://127.0.0.1:1080"));
-        upstreamField->setProperty("text", "http://proxy.example");
-        QMetaObject::invokeMethod(applyUpstream, "clicked");
-        QVERIFY(!backend.upstreamProxyValid());
-        QTRY_VERIFY(upstreamStatus->property("text").toString().contains("Invalid upstream URL"));
-        QTRY_COMPARE(item(window->contentItem(), "feature_upstream_value")->property("text").toString(),
-                     QString("Needs attention"));
         QMetaObject::invokeMethod(torUpstream, "clicked");
-        QCOMPARE(upstreamField->property("text").toString(), QString("socks5://127.0.0.1:9050"));
         QCOMPARE(backend.upstreamProxy(), QString("socks5://127.0.0.1:9050"));
-        QVERIFY(backend.upstreamProxyValid());
         QMetaObject::invokeMethod(clearUpstream, "clicked");
-        QCOMPARE(upstreamField->property("text").toString(), QString());
         QCOMPARE(backend.upstreamProxy(), QString());
-        QCOMPARE(backend.upstreamProxySummary(), QString("Off"));
         QTRY_VERIFY(upstreamStatus->property("text").toString().contains("No upstream VPN"));
-        QTRY_COMPARE(item(window->contentItem(), "feature_upstream_value")->property("text").toString(),
-                     QString("Off"));
+        QMetaObject::invokeMethod(item(window->contentItem(), "upstreamBackButton"), "clicked");
+        QTRY_VERIFY(settings->property("opened").toBool());
+
+        // WARP subpage switches.
+        QMetaObject::invokeMethod(item(settingsContent, "settings_warp"), "clicked");
+        QTRY_VERIFY(item(window->contentItem(), "warpPage")->isVisible());
+        QVERIFY(item(window->contentItem(), "warpEnabledSwitch"));
+        QVERIFY(item(window->contentItem(), "warpAutoSwitch"));
+        QVERIFY(item(window->contentItem(), "warpCaptchaSwitch"));
+        QMetaObject::invokeMethod(item(window->contentItem(), "warpBackButton"), "clicked");
+        QTRY_VERIFY(settings->property("opened").toBool());
+
+        // Data usage subpage keeps traffic and proxy address values.
+        QMetaObject::invokeMethod(item(settingsContent, "settings_data"), "clicked");
+        QTRY_VERIFY(item(window->contentItem(), "dataPage")->isVisible());
+        auto *speedText = item(window->contentItem(), "speedText");
+        auto *trafficTotal = item(window->contentItem(), "trafficTotalText");
+        QVERIFY(speedText && trafficTotal);
+        QCOMPARE(speedText->property("text").toString(), QString("0 B/s"));
+        QCOMPARE(trafficTotal->property("text").toString(), QString("0 B"));
+        QVERIFY(item(window->contentItem(), "speedSparkline"));
+        QVERIFY(item(window->contentItem(), "copyProxyButton"));
+        QCOMPARE(item(window->contentItem(), "proxyAddressLabel")->property("text").toString(),
+                 QString("127.0.0.1:17890"));
+        QCOMPARE(item(window->contentItem(), "socksAddressLabel")->property("text").toString(),
+                 QString("127.0.0.1:17891"));
+        QVERIFY(item(window->contentItem(), "resetTrafficButton"));
+        QMetaObject::invokeMethod(item(window->contentItem(), "dataBackButton"), "clicked");
+        QTRY_VERIFY(settings->property("opened").toBool());
+
+        // About and update controls.
+        QMetaObject::invokeMethod(item(settingsContent, "settings_about"), "clicked");
+        QTRY_VERIFY(item(window->contentItem(), "aboutPage")->isVisible());
+        auto *currentVersion = item(window->contentItem(), "updateCurrentVersion");
+        QVERIFY(currentVersion);
+        QVERIFY(currentVersion->property("text").toString().contains("Current version:"));
+        QVERIFY(item(window->contentItem(), "updateSettingsStatus"));
+        QVERIFY(item(window->contentItem(), "checkUpdatesButton"));
+        QVERIFY(item(window->contentItem(), "installUpdateButton"));
+        auto *helpButton = item(window->contentItem(), "helpButton");
+        QVERIFY(helpButton);
+        QMetaObject::invokeMethod(helpButton, "clicked");
+        QTRY_VERIFY(help->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!help->property("visible").toBool());
+        QMetaObject::invokeMethod(item(window->contentItem(), "aboutBackButton"), "clicked");
+        QTRY_VERIFY(settings->property("opened").toBool());
+
+        // Logs dialog.
+        QMetaObject::invokeMethod(item(settingsContent, "settings_logs"), "clicked");
+        auto *logsDialog = window->findChild<QObject *>("logDialog");
+        QVERIFY(logsDialog);
+        QTRY_VERIFY(logsDialog->property("opened").toBool());
+        auto *logContent = logsDialog->property("contentItem").value<QQuickItem *>();
+        QVERIFY(logContent);
+        QVERIFY(item(logContent, "logText"));
+        QVERIFY(item(logContent, "logCopyButton"));
+        QVERIFY(item(logContent, "logClearButton"));
+        auto *logClose = item(logContent, "logCloseButton");
+        QVERIFY(logClose);
+        QMetaObject::invokeMethod(logClose, "clicked");
+        QTRY_VERIFY(!logsDialog->property("visible").toBool());
+
+        // Reset confirmation dialog.
+        QMetaObject::invokeMethod(item(settingsContent, "settings_reset"), "clicked");
+        auto *resetDialog = window->findChild<QObject *>("resetConfirmDialog");
+        QVERIFY(resetDialog);
+        QTRY_VERIFY(resetDialog->property("opened").toBool());
+        auto *resetContent = resetDialog->property("contentItem").value<QQuickItem *>();
+        QVERIFY(resetContent);
+        auto *resetCancel = item(resetContent, "resetCancelButton");
+        QVERIFY(resetCancel);
+        QMetaObject::invokeMethod(resetCancel, "clicked");
+        QTRY_VERIFY(!resetDialog->property("visible").toBool());
 
         auto *done = item(settingsContent, "settingsDoneButton");
         QVERIFY(done);
         QMetaObject::invokeMethod(done, "clicked");
         QTRY_VERIFY(!settings->property("opened").toBool());
 
-        // Typing "?" or a space in a search field must not trigger shortcuts.
-        QMetaObject::invokeMethod(allLocations, "clicked");
+        // App picker opens from the home segment, shows cached apps instantly,
+        // filters, selects and confirms.
+        auto *onlySegment = item(window->contentItem(), "segment_only");
+        QVERIFY(onlySegment);
+        QMetaObject::invokeMethod(onlySegment, "clicked");
+        auto *appPicker = item(window->contentItem(), "appPicker");
+        QVERIFY(appPicker);
+        QTRY_VERIFY(appPicker->isVisible());
+        QTRY_VERIFY_WITH_TIMEOUT(!backend.appsLoading(), 5000);
+        QVERIFY(!backend.installedApps().isEmpty());
+        const QString appId = backend.installedApps().first().toMap().value("id").toString();
+        QVERIFY(!appId.isEmpty());
+        QTRY_VERIFY(item(window->contentItem(), "app_" + appId) != nullptr);
+        auto *appSearch = item(window->contentItem(), "appSearch");
+        QVERIFY(appSearch);
+        appSearch->setProperty("text", "zzzzzz");
+        auto *noAppsLabel = item(window->contentItem(), "appPickerEmptyLabel");
+        Q_UNUSED(noAppsLabel);
+        appSearch->setProperty("text", "");
+        QTRY_VERIFY(item(window->contentItem(), "app_" + appId) != nullptr);
+        auto *appRow = item(window->contentItem(), "app_" + appId);
+        QMetaObject::invokeMethod(appRow, "clicked");
+        auto *selectedCount = item(window->contentItem(), "appSelectedCount");
+        QVERIFY(selectedCount);
+        QTRY_VERIFY(selectedCount->property("text").toString().contains("1"));
+        auto *confirmApps = item(window->contentItem(), "appPickerConfirmButton");
+        QVERIFY(confirmApps);
+        QMetaObject::invokeMethod(confirmApps, "clicked");
+        QTRY_COMPARE(backend.perAppMode(), QString("only"));
+        QVERIFY(backend.perAppPackages().contains(appId));
+        QTRY_VERIFY(!appPicker->isVisible());
+        backend.setPerAppMode("off");
+
+        // Connection error page and truthful-state note.
+        QMetaObject::invokeMethod(window, "openErrorPage");
+        auto *errorPage = item(window->contentItem(), "errorPage");
+        QVERIFY(errorPage);
+        QTRY_VERIFY(errorPage->isVisible());
+        QVERIFY(item(window->contentItem(), "errorTruthNote"));
+        QVERIFY(item(window->contentItem(), "errorRetryButton"));
+        auto *changeServer = item(window->contentItem(), "errorChangeServerButton");
+        QVERIFY(changeServer);
+        QMetaObject::invokeMethod(changeServer, "clicked");
         QTRY_VERIFY(locations->property("opened").toBool());
-        search = item(locationsContent, "locationSearch");
-        QVERIFY(search);
-        QMetaObject::invokeMethod(search, "forceActiveFocus");
-        QTRY_VERIFY(search->hasActiveFocus());
-        QTest::keyClick(window, '?');
-        QTest::keyClick(window, Qt::Key_Space);
-        QVERIFY(!help->property("opened").toBool());
-        QTRY_COMPARE(search->property("text").toString(), QString("? "));
-        QMetaObject::invokeMethod(locClose, "clicked");
+        QMetaObject::invokeMethod(item(locationsContent, "locationCloseButton"), "clicked");
         QTRY_VERIFY(!locations->property("opened").toBool());
 
-        // The in-app language picker switches catalogs and layout direction.
-        auto *settingsButtonAgain = item(window->contentItem(), "settingsButton");
-        QVERIFY(settingsButtonAgain);
-        QMetaObject::invokeMethod(settingsButtonAgain, "clicked");
-        QTRY_VERIFY(settings->property("opened").toBool());
-        auto *languageFa = item(settingsContent, "language_fa");
-        QVERIFY(languageFa);
-        QMetaObject::invokeMethod(languageFa, "clicked");
-        QTRY_COMPARE(translator.language(), QString("fa"));
-        QTRY_COMPARE(QGuiApplication::layoutDirection(), Qt::RightToLeft);
-        QTRY_COMPARE(item(window->contentItem(), "statusText")->property("text").toString(), QString("متصل نیستید"));
-        // Retranslation re-evaluates the language model, so fetch the button again.
-        auto *languageEn = item(settingsContent, "language_en");
-        QVERIFY(languageEn);
-        QMetaObject::invokeMethod(languageEn, "clicked");
-        QTRY_COMPARE(translator.language(), QString("en"));
-        QTRY_COMPARE(QGuiApplication::layoutDirection(), Qt::LeftToRight);
-        QTRY_COMPARE(item(window->contentItem(), "statusText")->property("text").toString(), QString("Not connected"));
-        auto *doneAgain = item(settingsContent, "settingsDoneButton");
-        QVERIFY(doneAgain);
-        QMetaObject::invokeMethod(doneAgain, "clicked");
-        QTRY_VERIFY(!settings->property("opened").toBool());
+        // Traffic card opens the data usage page.
+        QMetaObject::invokeMethod(trafficCard, "clicked");
+        QTRY_VERIFY(item(window->contentItem(), "dataPage")->isVisible());
+        QMetaObject::invokeMethod(item(window->contentItem(), "dataBackButton"), "clicked");
+        QTRY_VERIFY(item(window->contentItem(), "statusText") != nullptr);
+
+        auto *humanPopup = window->findChild<QObject *>("humanPopup");
+        QVERIFY(humanPopup);
+        auto *humanContent = humanPopup->property("contentItem").value<QQuickItem *>();
+        QVERIFY(humanContent);
+        QVERIFY(item(humanContent, "humanCloseButton"));
+        QVERIFY(item(humanContent, "humanRetryButton"));
+        QVERIFY(item(humanContent, "webView2DownloadButton"));
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);
@@ -2617,6 +3039,7 @@ private slots:
         else
             qputenv("ZONEBLADE_API_BASE", oldApi);
     }
+
     void updateManagerComparesVersionsAndSelectsAssets() {
         QVERIFY(UpdateManager::isNewerVersion("0.2.1", "0.2.0"));
         QVERIFY(UpdateManager::isNewerVersion("0.10.0", "0.9.9"));

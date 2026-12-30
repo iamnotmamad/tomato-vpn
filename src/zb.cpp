@@ -475,6 +475,53 @@ QStringList dnsProviders() {
             QStringLiteral("adguard")};
 }
 
+QString usableResolvedAddress(const QStringList &addresses, bool allowPrivate) {
+    auto inSubnet = [](const QHostAddress &address, const char *cidr) {
+        return address.isInSubnet(QHostAddress::parseSubnet(QString::fromLatin1(cidr)));
+    };
+    static const char *const blockedPublicV4[] = {
+        "0.0.0.0/8",       "10.0.0.0/8",     "100.64.0.0/10",  "127.0.0.0/8",
+        "169.254.0.0/16",  "172.16.0.0/12",  "192.0.0.0/24",   "192.0.2.0/24",
+        "192.168.0.0/16",  "198.51.100.0/24", "203.0.113.0/24", "224.0.0.0/4",
+        "240.0.0.0/4",
+    };
+    QString ipv6;
+    for (const QString &raw : addresses) {
+        QHostAddress address(raw.trimmed());
+        if (address.isNull() || address.isMulticast() || address.isBroadcast())
+            continue;
+        if (address.protocol() == QAbstractSocket::IPv4Protocol) {
+            const quint32 v4 = address.toIPv4Address();
+            // 198.18.0.0/15 is reserved for benchmarking and is what Clash-style
+            // fake-IP resolvers (including other TUN VPNs) hand out.
+            if ((v4 & 0xFFFE0000u) == 0xC6120000u)
+                continue;
+            if (!allowPrivate) {
+                bool blocked = false;
+                for (const char *cidr : blockedPublicV4) {
+                    if (inSubnet(address, cidr)) {
+                        blocked = true;
+                        break;
+                    }
+                }
+                if (blocked)
+                    continue;
+            }
+            return address.toString();
+        }
+        if (address.protocol() == QAbstractSocket::IPv6Protocol) {
+            if (!allowPrivate &&
+                (address.isLoopback() || address.isLinkLocal() || address.isSiteLocal() ||
+                 address.isUniqueLocalUnicast() || inSubnet(address, "2001:db8::/32"))) {
+                continue;
+            }
+            if (ipv6.isEmpty())
+                ipv6 = address.toString();
+        }
+    }
+    return ipv6;
+}
+
 QJsonObject buildSingBoxConfig(const QString &mode, const Session &session, const QString &country,
                                int httpPort, int socksPort, int apiPort, const QString &apiSecret,
                                const VpnOptions &options) {
@@ -489,20 +536,32 @@ QJsonObject buildSingBoxConfig(const QString &mode, const Session &session, cons
     const int timeoutSec = qBound(5, options.connectTimeoutSec, 60);
     const QString connectTimeout = QStringLiteral("%1s").arg(timeoutSec);
 
+    auto pinnedAddress = [](const QString &value) {
+        const QString text = value.trimmed();
+        QHostAddress address;
+        return !text.isEmpty() && address.setAddress(text) ? text : QString();
+    };
+    const QString gatewayAddress = tun ? pinnedAddress(options.gatewayAddress) : QString();
+    const bool gatewayPinned = !gatewayAddress.isEmpty();
+    const QString upstreamAddress = tun ? pinnedAddress(options.upstreamAddress) : QString();
+    QHostAddress upstreamLiteral;
+    const bool upstreamIsIp = !upstream.host.isEmpty() && upstreamLiteral.setAddress(upstream.host);
+    const bool upstreamPinned = upstreamIsIp || !upstreamAddress.isEmpty();
+    const QString upstreamServer = upstreamAddress.isEmpty() ? upstream.host : upstreamAddress;
+
     QJsonObject tls{{"enabled", true}, {"server_name", host}};
-    QJsonObject outbound{{"type", "http"}, {"tag", "zb"}, {"server", host}, {"server_port", 443},
+    QJsonObject outbound{{"type", "http"}, {"tag", "zb"},
+                         {"server", gatewayPinned ? gatewayAddress : host}, {"server_port", 443},
                          {"username", session.accessToken}, {"password", proxyPassword(cc)}, {"tls", tls},
                          // Free gateways can take several seconds to accept a
                          // connection; sing-box's default 5s dial timeout cuts
                          // off usable upstreams before they answer.
                          {"connect_timeout", connectTimeout}};
-    if (tun) {
-        // Resolve the Tomato VPN gateway through a fixed-IP DoH bootstrap
-        // instead of the system resolver. In TUN mode the system resolver can
-        // point at this tunnel (or another VPN's fake-IP DNS), which would
-        // otherwise leave sing-box unable to resolve its own gateway. When an
-        // upstream proxy is configured the lookup goes through that hop too,
-        // so a fake-IP resolver on the host is bypassed completely.
+    if (tun && !gatewayPinned) {
+        // Fall back to resolving the gateway through fixed-IP DoH when the
+        // host resolver did not give us a usable public address (for example
+        // because another VPN's fake-IP DNS intercepted it). When an upstream
+        // proxy is configured the lookup goes through that hop too.
         outbound.insert("domain_resolver", hasUpstream ? "zb-bootstrap" : "bootstrap");
     }
     if (hasUpstream)
@@ -513,7 +572,7 @@ QJsonObject buildSingBoxConfig(const QString &mode, const Session &session, cons
     if (hasUpstream) {
         QJsonObject hop{{"tag", "upstream"},
                         {"type", upstream.scheme == "socks5" ? "socks" : "http"},
-                        {"server", upstream.host},
+                        {"server", upstreamServer},
                         {"server_port", upstream.port},
                         {"connect_timeout", connectTimeout}};
         if (upstream.scheme == "socks5")
@@ -524,7 +583,7 @@ QJsonObject buildSingBoxConfig(const QString &mode, const Session &session, cons
             hop.insert("username", upstream.username);
         if (!upstream.password.isEmpty())
             hop.insert("password", upstream.password);
-        if (tun)
+        if (tun && !upstreamPinned)
             hop.insert("domain_resolver", "bootstrap");
         outbounds.append(hop);
     }
@@ -609,10 +668,14 @@ QJsonObject buildSingBoxConfig(const QString &mode, const Session &session, cons
     if (tun) {
         const DnsProvider provider = dnsProvider(options.dnsProvider);
         QJsonArray dnsServers;
-        dnsServers.append(QJsonObject{
-            {"type", "https"}, {"tag", "bootstrap"}, {"server", "1.1.1.1"},
-            {"tls", QJsonObject{{"enabled", true}, {"server_name", "cloudflare-dns.com"}}}});
-        if (hasUpstream) {
+        const bool needsDirectBootstrap = hasUpstream ? !upstreamPinned : !gatewayPinned;
+        const bool needsUpstreamBootstrap = hasUpstream && !gatewayPinned;
+        if (needsDirectBootstrap) {
+            dnsServers.append(QJsonObject{
+                {"type", "https"}, {"tag", "bootstrap"}, {"server", "1.1.1.1"},
+                {"tls", QJsonObject{{"enabled", true}, {"server_name", "cloudflare-dns.com"}}}});
+        }
+        if (needsUpstreamBootstrap) {
             dnsServers.append(QJsonObject{
                 {"type", "https"}, {"tag", "zb-bootstrap"}, {"server", "1.1.1.1"}, {"detour", "upstream"},
                 {"tls", QJsonObject{{"enabled", true}, {"server_name", "cloudflare-dns.com"}}}});
@@ -624,8 +687,13 @@ QJsonObject buildSingBoxConfig(const QString &mode, const Session &session, cons
         if (options.blockIpv6)
             dns.insert("strategy", "ipv4_only");
         config.insert("dns", dns);
+        QString defaultResolver = QStringLiteral("doh");
+        if (needsDirectBootstrap)
+            defaultResolver = QStringLiteral("bootstrap");
+        else if (needsUpstreamBootstrap)
+            defaultResolver = QStringLiteral("zb-bootstrap");
         QJsonObject route{{"auto_detect_interface", true},
-                          {"default_domain_resolver", "bootstrap"},
+                          {"default_domain_resolver", defaultResolver},
                           {"rules", rules},
                           {"final", "zb"}};
         if (!bypassProcesses.isEmpty())

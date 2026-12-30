@@ -254,6 +254,16 @@ if [ -x "$INSTALL_DIR/app/AppRun" ]; then
     pgrep -f "$INSTALL_DIR/app/usr/bin/zoneblade" >/dev/null 2>&1 || break
     sleep 0.25
   done
+  # Older builds had a broken CLI quit; make sure nothing keeps running
+  # from the app directory that is about to be replaced.
+  if pgrep -f "$INSTALL_DIR/app/usr/bin/zoneblade" >/dev/null 2>&1; then
+    pkill -TERM -f "$INSTALL_DIR/app/usr/bin/zoneblade" >/dev/null 2>&1 || true
+    for _ in 1 2 3 4 5 6; do
+      pgrep -f "$INSTALL_DIR/app/usr/bin/zoneblade" >/dev/null 2>&1 || break
+      sleep 0.25
+    done
+    pkill -KILL -f "$INSTALL_DIR/app/usr/bin/zoneblade" >/dev/null 2>&1 || true
+  fi
 fi
 
 rm -rf "$INSTALL_DIR/app.new" "$INSTALL_DIR/app.old"

@@ -117,6 +117,9 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("translator", &translator);
     engine.rootContext()->setContextProperty("theme", &theme);
     engine.rootContext()->setContextProperty("backend", &backend);
+    engine.rootContext()->setContextProperty(
+        "automation",
+        qEnvironmentVariableIsSet("TOMATO_AUTOMATION") || qEnvironmentVariableIsSet("OMARCHY_LOOK_SCREENSHOT"));
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;
@@ -135,9 +138,10 @@ int main(int argc, char *argv[]) {
         }
     };
 
+    bool alreadyRunning = false;
     ControlServer control(&backend, &app);
-    if (!control.listen()) {
-        if (!queryControlServer(QStringLiteral("version"), 300).isEmpty()) {
+    if (!control.listen(&alreadyRunning)) {
+        if (alreadyRunning) {
             queryControlServer(QStringLiteral("show"), 1000);
             return 0;
         }

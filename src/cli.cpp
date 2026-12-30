@@ -48,13 +48,22 @@ QString queryControlServer(const QString &command, int timeoutMs) {
     QByteArray request = command.toUtf8();
     if (!request.endsWith('\n'))
         request.append('\n');
-    socket.write(request);
-    socket.flush();
-    if (!socket.waitForBytesWritten(timeoutMs))
+    if (socket.write(request) != request.size())
         return {};
-    QByteArray response;
+    socket.flush();
     QElapsedTimer timer;
     timer.start();
+    // flush() normally writes the whole request immediately, in which case
+    // bytesToWrite() is already zero and waitForBytesWritten() would return
+    // false. Only wait when bytes are still pending.
+    while (socket.bytesToWrite() > 0) {
+        const int remaining = timeoutMs - static_cast<int>(timer.elapsed());
+        if (remaining <= 0)
+            return {};
+        if (!socket.waitForBytesWritten(qMin(100, remaining)))
+            return {};
+    }
+    QByteArray response;
     while (timer.elapsed() < timeoutMs) {
         if (socket.bytesAvailable() > 0) {
             response += socket.readAll();
@@ -75,14 +84,30 @@ QString queryControlServer(const QString &command, int timeoutMs) {
 ControlServer::ControlServer(Backend *backend, QObject *parent)
     : QObject(parent), m_backend(backend) {}
 
-bool ControlServer::listen() {
+bool ControlServer::listen(bool *alreadyRunning) {
+    if (alreadyRunning)
+        *alreadyRunning = false;
     m_server = new QLocalServer(this);
     m_server->setSocketOptions(QLocalServer::UserAccessOption);
     const QString name = controlServerName();
     if (!m_server->listen(name)) {
         if (m_server->serverError() == QAbstractSocket::AddressInUseError) {
-            if (!queryControlServer(QStringLiteral("version"), 300).isEmpty())
+            if (!queryControlServer(QStringLiteral("version"), 1500).isEmpty()) {
+                if (alreadyRunning)
+                    *alreadyRunning = true;
                 return false;
+            }
+            // A live instance can be temporarily busy and miss the query.
+            // Only unlink the socket when connecting to it is impossible;
+            // otherwise a second launch would clobber the running app.
+            QLocalSocket probe;
+            probe.connectToServer(name);
+            if (probe.waitForConnected(300)) {
+                probe.abort();
+                if (alreadyRunning)
+                    *alreadyRunning = true;
+                return false;
+            }
             QLocalServer::removeServer(name);
             if (!m_server->listen(name))
                 return false;

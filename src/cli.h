@@ -17,7 +17,7 @@ class ControlServer : public QObject {
 
 public:
     explicit ControlServer(Backend *backend, QObject *parent = nullptr);
-    bool listen();
+    bool listen(bool *alreadyRunning = nullptr);
 
 signals:
     void showRequested();

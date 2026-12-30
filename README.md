@@ -198,9 +198,11 @@ The main screen and Settings offer three methods:
   at the same time — prefer the HTTP proxy or remote DNS in that case.
 - **System tunnel (full VPN)** — `sing-box` creates a TUN interface and routes all system traffic
   through Tomato VPN, with private IPs direct and DNS sniffed and hijacked into DoH through the
-  proxy. The gateway (and any upstream proxy host) is resolved through a fixed-IP HTTPS
-  bootstrap (`1.1.1.1`, TLS name `cloudflare-dns.com`, or through the upstream hop when one is
-  configured) so the tunnel never depends on the host resolver or another VPN's fake-IP DNS.
+  proxy. Before starting, the app resolves the gateway (and any upstream proxy host) and pins a
+  non-fake public IP in the config while keeping the hostname for TLS SNI. This works even when
+  fixed-IP DoH is blocked, and avoids another VPN's fake-IP DNS. If the host resolver is
+  unavailable or only returns fake IPs, it falls back to the fixed-IP HTTPS bootstrap (`1.1.1.1`,
+  TLS name `cloudflare-dns.com`, or through the upstream hop when one is configured).
   Requires elevation: `pkexec` on Linux/macOS, UAC on Windows.
 
 Switching exit country or changing VPN features while connected rewrites the config and reloads
@@ -241,9 +243,9 @@ Every feature below is written into the generated `sing-box` config (validated w
   ignored.
 - **VPN DNS** — choose the DoH resolver used in TUN mode: Cloudflare (`1.1.1.1`), Google
   (`8.8.8.8`), Quad9 (`9.9.9.9`) or AdGuard (`94.140.14.14`), always queried through the
-  Tomato VPN outbound. In TUN mode gateway and upstream hostnames are bootstrapped with a
-  separate fixed-IP DoH query (`1.1.1.1` / `cloudflare-dns.com`), directly or through the
-  configured upstream hop.
+  Tomato VPN outbound. Gateway and upstream hostnames are normally pinned to resolved public
+  IPs with TLS SNI preserved; if resolution fails they fall back to a separate fixed-IP DoH
+  query (`1.1.1.1` / `cloudflare-dns.com`), directly or through the configured upstream hop.
 - **Auto-connect on launch** — connects immediately at startup when a valid session exists.
 
 ### Main window

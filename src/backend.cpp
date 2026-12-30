@@ -1,14 +1,18 @@
 #include "backend.h"
 
+#include <algorithm>
+
 #include <QClipboard>
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
+#include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QHostAddress>
+#include <QHostInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QNetworkProxy>
@@ -21,6 +25,7 @@
 #include <QStandardPaths>
 #include <QSysInfo>
 #include <QTcpServer>
+#include <QTextStream>
 #include <QThread>
 #include <QUrl>
 
@@ -33,6 +38,202 @@ namespace {
 
 QString timeLabel(qint64 ms) {
     return QDateTime::fromMSecsSinceEpoch(ms).toLocalTime().toString(QStringLiteral("HH:mm"));
+}
+
+QString desktopIconUrl(const QString &iconName) {
+    const QString icon = iconName.trimmed();
+    if (icon.isEmpty())
+        return {};
+    if (icon.startsWith(QLatin1Char('/')))
+        return QFileInfo::exists(icon) ? QUrl::fromLocalFile(icon).toString() : QString();
+    if (icon.contains(QLatin1Char('/')) && !icon.startsWith(QLatin1Char('/'))) {
+        const QStringList roots{QDir::homePath() + "/.local/share/icons",
+                                QStringLiteral("/usr/share/icons"),
+                                QStringLiteral("/usr/share/pixmaps"),
+                                QStringLiteral("/var/lib/flatpak/exports/share/icons"),
+                                QDir::homePath() + "/.local/share/flatpak/exports/share/icons",
+                                QStringLiteral("/var/lib/snapd/desktop/icons")};
+        for (const QString &root : roots) {
+            const QString candidate = root + "/" + icon;
+            if (QFileInfo::exists(candidate))
+                return QUrl::fromLocalFile(QFileInfo(candidate).absoluteFilePath()).toString();
+        }
+        return {};
+    }
+    QStringList candidates;
+    const QStringList relRoots{
+        QStringLiteral("hicolor/scalable/apps"),
+        QStringLiteral("hicolor/128x128/apps"),
+        QStringLiteral("hicolor/64x64/apps"),
+        QStringLiteral("hicolor/48x48/apps"),
+        QStringLiteral("hicolor/32x32/apps"),
+        QStringLiteral("Adwaita/scalable/apps"),
+        QStringLiteral("Adwaita/48x48/apps"),
+    };
+    const QStringList roots{QDir::homePath() + "/.local/share/icons",
+                            QStringLiteral("/usr/share/icons"),
+                            QStringLiteral("/var/lib/flatpak/exports/share/icons"),
+                            QDir::homePath() + "/.local/share/flatpak/exports/share/icons",
+                            QStringLiteral("/var/lib/snapd/desktop/icons")};
+    const QStringList extensions{QStringLiteral("svg"), QStringLiteral("png"), QStringLiteral("xpm")};
+    for (const QString &root : roots) {
+        for (const QString &rel : relRoots) {
+            for (const QString &ext : extensions)
+                candidates << root + "/" + rel + "/" + icon + "." + ext;
+        }
+    }
+    for (const QString &root : {QStringLiteral("/usr/share/pixmaps"),
+                                QDir::homePath() + "/.local/share/pixmaps"}) {
+        for (const QString &ext : extensions)
+            candidates << root + "/" + icon + "." + ext;
+    }
+    for (const QString &candidate : candidates) {
+        if (QFileInfo::exists(candidate))
+            return QUrl::fromLocalFile(QFileInfo(candidate).absoluteFilePath()).toString();
+    }
+    return {};
+}
+
+QVariantList scanInstalledApps() {
+    QStringList directories;
+    const QString dataHome = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
+    if (!dataHome.isEmpty())
+        directories << dataHome + "/applications";
+    const QStringList standard = QStandardPaths::standardLocations(QStandardPaths::ApplicationsLocation);
+    directories << standard;
+    const QString dataDirs = qEnvironmentVariable("XDG_DATA_DIRS", QStringLiteral("/usr/local/share:/usr/share"));
+    for (const QString &entry : dataDirs.split(QLatin1Char(':'), Qt::SkipEmptyParts)) {
+        const QString dir = entry + "/applications";
+        if (!directories.contains(dir))
+            directories << dir;
+    }
+    for (const QString &dir : {QStringLiteral("/var/lib/flatpak/exports/share/applications"),
+                               QDir::homePath() + "/.local/share/flatpak/exports/share/applications",
+                               QStringLiteral("/var/lib/snapd/desktop/applications")}) {
+        if (!directories.contains(dir))
+            directories << dir;
+    }
+    directories.removeDuplicates();
+
+    QHash<QString, QVariantMap> byId;
+    for (const QString &directory : directories) {
+        QDir dir(directory);
+        if (!dir.exists())
+            continue;
+        const QFileInfoList files = dir.entryInfoList({QStringLiteral("*.desktop")}, QDir::Files);
+        for (const QFileInfo &info : files) {
+            const QString id = info.completeBaseName();
+            if (id.isEmpty() || byId.contains(id))
+                continue;
+            QFile file(info.absoluteFilePath());
+            if (!file.open(QIODevice::ReadOnly))
+                continue;
+            QTextStream stream(&file);
+            bool inEntry = false;
+            bool typeApplication = false;
+            bool hidden = false;
+            bool noDisplay = false;
+            QString name;
+            QString icon;
+            while (!stream.atEnd()) {
+                const QString line = stream.readLine().trimmed();
+                if (line.startsWith(QLatin1Char('['))) {
+                    if (line == QLatin1String("[Desktop Entry]"))
+                        inEntry = true;
+                    else if (inEntry)
+                        break;
+                    continue;
+                }
+                if (!inEntry || line.isEmpty() || line.startsWith(QLatin1Char('#')))
+                    continue;
+                const int eq = line.indexOf(QLatin1Char('='));
+                if (eq <= 0)
+                    continue;
+                const QString key = line.left(eq).trimmed();
+                const QString value = line.mid(eq + 1).trimmed();
+                if (key == QLatin1String("Type"))
+                    typeApplication = value == QLatin1String("Application");
+                else if (key == QLatin1String("Name") && name.isEmpty())
+                    name = value;
+                else if (key == QLatin1String("Icon"))
+                    icon = value;
+                else if (key == QLatin1String("NoDisplay"))
+                    noDisplay = value.compare(QLatin1String("true"), Qt::CaseInsensitive) == 0;
+                else if (key == QLatin1String("Hidden"))
+                    hidden = value.compare(QLatin1String("true"), Qt::CaseInsensitive) == 0;
+            }
+            if (!typeApplication || hidden || noDisplay || name.trimmed().isEmpty())
+                continue;
+            QVariantMap app;
+            app.insert("id", id);
+            app.insert("package", id);
+            app.insert("name", name.trimmed());
+            app.insert("icon", icon);
+            app.insert("iconUrl", desktopIconUrl(icon));
+            byId.insert(id, app);
+        }
+    }
+    QVariantList apps;
+    apps.reserve(byId.size());
+    for (const QVariantMap &app : byId)
+        apps.append(app);
+    std::sort(apps.begin(), apps.end(), [](const QVariant &a, const QVariant &b) {
+        return a.toMap().value("name").toString().compare(b.toMap().value("name").toString(),
+                                                          Qt::CaseInsensitive) < 0;
+    });
+    return apps;
+}
+
+
+QString countryCity(const QString &code) {
+    static const QHash<QString, QString> cities{
+    {"AD", "Andorra"}, {"AE", "Dubai"}, {"AF", "Kabul"}, {"AG", "Antigua"},
+    {"AL", "Tirane"}, {"AM", "Yerevan"}, {"AO", "Luanda"}, {"AR", "Buenos Aires"},
+    {"AT", "Vienna"}, {"AU", "Lord Howe"}, {"AW", "Aruba"}, {"AZ", "Baku"},
+    {"BA", "Sarajevo"}, {"BB", "Barbados"}, {"BD", "Dhaka"}, {"BE", "Brussels"},
+    {"BG", "Sofia"}, {"BH", "Bahrain"}, {"BM", "Bermuda"}, {"BN", "Brunei"},
+    {"BO", "La Paz"}, {"BR", "Noronha"}, {"BS", "Nassau"}, {"BT", "Thimphu"},
+    {"BW", "Gaborone"}, {"BY", "Minsk"}, {"BZ", "Belize"}, {"CA", "St Johns"},
+    {"CD", "Kinshasa"}, {"CG", "Brazzaville"}, {"CH", "Zurich"}, {"CI", "Abidjan"},
+    {"CL", "Santiago"}, {"CM", "Douala"}, {"CN", "Shanghai"}, {"CO", "Bogota"},
+    {"CR", "Costa Rica"}, {"CU", "Havana"}, {"CV", "Cape Verde"}, {"CW", "Curacao"},
+    {"CY", "Nicosia"}, {"CZ", "Prague"}, {"DE", "Frankfurt"}, {"DJ", "Djibouti"},
+    {"DK", "Copenhagen"}, {"DM", "Dominica"}, {"DO", "Santo Domingo"}, {"DZ", "Algiers"},
+    {"EC", "Guayaquil"}, {"EE", "Tallinn"}, {"EG", "Cairo"}, {"ES", "Madrid"},
+    {"ET", "Addis Ababa"}, {"FI", "Helsinki"}, {"FJ", "Fiji"}, {"FR", "Paris"},
+    {"GA", "Libreville"}, {"GB", "London"}, {"GD", "Grenada"}, {"GE", "Tbilisi"},
+    {"GF", "Cayenne"}, {"GH", "Accra"}, {"GL", "Nuuk"}, {"GM", "Banjul"},
+    {"GN", "Conakry"}, {"GP", "Guadeloupe"}, {"GQ", "Malabo"}, {"GR", "Athens"},
+    {"GT", "Guatemala"}, {"GY", "Guyana"}, {"HK", "Hong Kong"}, {"HN", "Tegucigalpa"},
+    {"HR", "Zagreb"}, {"HT", "Port-au-Prince"}, {"HU", "Budapest"}, {"ID", "Jakarta"},
+    {"IE", "Dublin"}, {"IL", "Jerusalem"}, {"IM", "Isle of Man"}, {"IN", "Kolkata"},
+    {"IQ", "Baghdad"}, {"IR", "Tehran"}, {"IS", "Reykjavik"}, {"IT", "Rome"},
+    {"JE", "Jersey"}, {"JM", "Jamaica"}, {"JO", "Amman"}, {"JP", "Tokyo"},
+    {"KE", "Nairobi"}, {"KG", "Bishkek"}, {"KH", "Phnom Penh"}, {"KM", "Comoro"},
+    {"KN", "St Kitts"}, {"KR", "Seoul"}, {"KW", "Kuwait"}, {"KY", "Cayman"},
+    {"KZ", "Almaty"}, {"LA", "Vientiane"}, {"LB", "Beirut"}, {"LC", "St Lucia"},
+    {"LI", "Vaduz"}, {"LK", "Colombo"}, {"LT", "Vilnius"}, {"LU", "Luxembourg"},
+    {"LV", "Riga"}, {"LY", "Tripoli"}, {"MA", "Casablanca"}, {"MC", "Monaco"},
+    {"MD", "Chisinau"}, {"ME", "Podgorica"}, {"MK", "Skopje"}, {"ML", "Bamako"},
+    {"MM", "Yangon"}, {"MN", "Ulaanbaatar"}, {"MO", "Macau"}, {"MQ", "Martinique"},
+    {"MR", "Nouakchott"}, {"MT", "Malta"}, {"MU", "Mauritius"}, {"MV", "Maldives"},
+    {"MW", "Blantyre"}, {"MX", "Mexico City"}, {"MY", "Kuala Lumpur"}, {"MZ", "Maputo"},
+    {"NA", "Windhoek"}, {"NG", "Lagos"}, {"NI", "Managua"}, {"NL", "Amsterdam"},
+    {"NO", "Oslo"}, {"NP", "Kathmandu"}, {"NZ", "Auckland"}, {"OM", "Muscat"},
+    {"PA", "Panama"}, {"PE", "Lima"}, {"PG", "Port Moresby"}, {"PH", "Manila"},
+    {"PK", "Karachi"}, {"PL", "Warsaw"}, {"PR", "Puerto Rico"}, {"PS", "Gaza"},
+    {"PT", "Lisbon"}, {"PY", "Asuncion"}, {"QA", "Qatar"}, {"RO", "Bucharest"},
+    {"RS", "Belgrade"}, {"RU", "Kaliningrad"}, {"SA", "Riyadh"}, {"SC", "Mahe"},
+    {"SE", "Stockholm"}, {"SG", "Singapore"}, {"SI", "Ljubljana"}, {"SK", "Bratislava"},
+    {"SL", "Freetown"}, {"SN", "Dakar"}, {"SR", "Paramaribo"}, {"SV", "El Salvador"},
+    {"SX", "Lower Princes"}, {"SY", "Damascus"}, {"TH", "Bangkok"}, {"TJ", "Dushanbe"},
+    {"TN", "Tunis"}, {"TR", "Istanbul"}, {"TT", "Port of Spain"}, {"TW", "Taipei"},
+    {"TZ", "Dar es Salaam"}, {"UA", "Simferopol"}, {"UG", "Kampala"}, {"US", "New York"},
+    {"UY", "Montevideo"}, {"UZ", "Samarkand"}, {"VC", "St Vincent"}, {"VE", "Caracas"},
+    {"VG", "Tortola"}, {"VI", "St Thomas"}, {"VN", "Ho Chi Minh"}, {"XK", "Pristina"},
+    {"YT", "Mayotte"}, {"ZA", "Johannesburg"}, {"ZM", "Lusaka"}, {"ZW", "Harare"},
+    };
+    return cities.value(code.toUpper());
 }
 
 } // namespace
@@ -52,6 +253,7 @@ Backend::Backend(const QString &dataDirectory, QObject *parent) : QObject(parent
     m_pidPath = m_dataDir + "/sing-box.pid";
     m_systemProxyMarkerPath = m_dataDir + "/system-proxy.active";
     m_updates.setDownloadDirectory(m_dataDir + "/updates");
+    loadAppsCache();
     connect(&m_updates, &UpdateManager::changed, this, &Backend::updateChanged);
 
     if (qEnvironmentVariableIsSet("ZONEBLADE_API_BASE"))
@@ -223,6 +425,19 @@ void Backend::loadSettings() {
     m_logLevel = settings.value("logLevel", "warn").toString().trimmed().toLower();
     if (!QStringList{"error", "warn", "info", "debug"}.contains(m_logLevel))
         m_logLevel = "warn";
+    m_showPremiumCountries = settings.value("showPremiumCountries", false).toBool();
+    m_warpEnabled = settings.value("warpEnabled", false).toBool();
+    m_warpAuto = settings.value("warpAuto", false).toBool();
+    m_warpCaptcha = settings.value("warpCaptcha", false).toBool();
+    const QString perApp = settings.value("perAppMode", "off").toString().trimmed().toLower();
+    m_perAppMode = (perApp == "only" || perApp == "exclude") ? perApp : QStringLiteral("off");
+    m_perAppPackages.clear();
+    const QStringList storedPackages = settings.value("perAppPackages", QStringList()).toStringList();
+    for (const QString &raw : storedPackages) {
+        const QString id = raw.trimmed();
+        if (!id.isEmpty() && !m_perAppPackages.contains(id))
+            m_perAppPackages << id;
+    }
 }
 
 void Backend::saveSettings() {
@@ -247,6 +462,12 @@ void Backend::saveSettings() {
     settings.setValue("tunStrictRoute", m_tunStrictRoute);
     settings.setValue("connectTimeoutSec", m_connectTimeoutSec);
     settings.setValue("logLevel", m_logLevel);
+    settings.setValue("showPremiumCountries", m_showPremiumCountries);
+    settings.setValue("warpEnabled", m_warpEnabled);
+    settings.setValue("warpAuto", m_warpAuto);
+    settings.setValue("warpCaptcha", m_warpCaptcha);
+    settings.setValue("perAppMode", m_perAppMode);
+    settings.setValue("perAppPackages", m_perAppPackages);
     settings.sync();
 }
 
@@ -341,9 +562,16 @@ void Backend::ensureCountryAllowed() {
 void Backend::applyFeatureChange(bool reloadEngine) {
     saveSettings();
     emit settingsChanged();
-    if (reloadEngine && (connected() || connecting()) && m_engine.isRunning()) {
-        if (writeEngineConfig())
-            m_engine.reload(m_configPath);
+    if (!reloadEngine || (!connected() && !connecting()))
+        return;
+    if (!writeEngineConfig())
+        return;
+    if (m_engine.isRunning()) {
+        m_engine.reload(m_configPath);
+    } else {
+        // The engine was started before this change and may have read the old
+        // config already. Reload the freshly written file once it is ready.
+        m_reloadOnEngineReady = true;
     }
 }
 
@@ -544,6 +772,232 @@ void Backend::setLogLevel(const QString &level) {
 }
 
 
+void Backend::setShowPremiumCountries(bool enabled) {
+    if (enabled == m_showPremiumCountries)
+        return;
+    m_showPremiumCountries = enabled;
+    saveSettings();
+    emit settingsChanged();
+    emit countriesChanged();
+}
+
+void Backend::setWarpEnabled(bool enabled) {
+    if (enabled == m_warpEnabled)
+        return;
+    m_warpEnabled = enabled;
+    saveSettings();
+    emit settingsChanged();
+}
+
+void Backend::setWarpAuto(bool enabled) {
+    if (enabled == m_warpAuto)
+        return;
+    m_warpAuto = enabled;
+    saveSettings();
+    emit settingsChanged();
+}
+
+void Backend::setWarpCaptcha(bool enabled) {
+    if (enabled == m_warpCaptcha)
+        return;
+    m_warpCaptcha = enabled;
+    saveSettings();
+    emit settingsChanged();
+}
+
+void Backend::setPerAppMode(const QString &mode) {
+    const QString normalized = mode.trimmed().toLower();
+    const QString next = (normalized == "only" || normalized == "exclude")
+                             ? normalized
+                             : QStringLiteral("off");
+    if (next == m_perAppMode)
+        return;
+    m_perAppMode = next;
+    saveSettings();
+    emit settingsChanged();
+}
+
+void Backend::setPerAppPackages(const QStringList &packages) {
+    QStringList cleaned;
+    for (const QString &raw : packages) {
+        const QString id = raw.trimmed();
+        if (!id.isEmpty() && !cleaned.contains(id))
+            cleaned << id;
+    }
+    if (cleaned == m_perAppPackages)
+        return;
+    m_perAppPackages = cleaned;
+    saveSettings();
+    emit settingsChanged();
+}
+
+void Backend::loadAppsCache() {
+    QFile file(m_dataDir + "/apps.json");
+    if (!file.open(QIODevice::ReadOnly))
+        return;
+    const QJsonDocument document = QJsonDocument::fromJson(file.readAll());
+    if (!document.isArray())
+        return;
+    QVariantList apps;
+    for (const QJsonValue &value : document.array()) {
+        if (!value.isObject())
+            continue;
+        const QJsonObject object = value.toObject();
+        const QString id = object.value("id").toString();
+        const QString name = object.value("name").toString();
+        if (id.isEmpty() || name.isEmpty())
+            continue;
+        QVariantMap app;
+        app.insert("id", id);
+        app.insert("package", id);
+        app.insert("name", name);
+        app.insert("icon", object.value("icon").toString());
+        app.insert("iconUrl", object.value("iconUrl").toString());
+        apps.append(app);
+    }
+    if (!apps.isEmpty()) {
+        m_installedApps = apps;
+        emit appsChanged();
+    }
+}
+
+void Backend::setInstalledApps(const QVariantList &apps) {
+    m_installedApps = apps;
+    QJsonArray array;
+    for (const QVariant &entry : apps) {
+        const QVariantMap app = entry.toMap();
+        array.append(QJsonObject{
+            {"id", app.value("id").toString()},
+            {"name", app.value("name").toString()},
+            {"icon", app.value("icon").toString()},
+            {"iconUrl", app.value("iconUrl").toString()},
+        });
+    }
+    writeFile(m_dataDir + "/apps.json", QJsonDocument(array).toJson(QJsonDocument::Compact), false);
+    emit appsChanged();
+}
+
+void Backend::refreshInstalledApps() {
+    if (m_appsLoading)
+        return;
+    m_appsLoading = true;
+    emit appsChanged();
+    QTimer::singleShot(0, this, [this] {
+        const QVariantList scanned = scanInstalledApps();
+        m_appsLoading = false;
+        if (!scanned.isEmpty() || m_installedApps.isEmpty())
+            setInstalledApps(scanned);
+        else
+            emit appsChanged();
+    });
+}
+
+void Backend::startCountryPingTest() {
+    clearPingState();
+    m_countryPings.clear();
+    const QVariantList visible = countries();
+    for (const QVariant &entry : visible) {
+        const QString code = entry.toMap().value("code").toString();
+        if (!code.isEmpty())
+            m_pingQueue << code;
+    }
+    m_pingRunning = !m_pingQueue.isEmpty();
+    emit countryPingsChanged();
+    pumpPingQueue();
+}
+
+void Backend::stopCountryPingTest() {
+    if (!m_pingRunning && m_pingSockets.isEmpty() && m_pingQueue.isEmpty())
+        return;
+    clearPingState();
+    emit countryPingsChanged();
+}
+
+void Backend::clearPingState() {
+    const QList<QTcpSocket *> sockets = m_pingSockets.keys();
+    m_pingSockets.clear();
+    for (QTcpSocket *socket : sockets) {
+        socket->disconnect(this);
+        socket->abort();
+        socket->deleteLater();
+    }
+    m_pingQueue.clear();
+    m_pingRunning = false;
+}
+
+void Backend::pumpPingQueue() {
+    if (!m_pingRunning)
+        return;
+    while (m_pingSockets.size() < 12 && !m_pingQueue.isEmpty()) {
+        const QString code = m_pingQueue.takeFirst();
+        auto *socket = new QTcpSocket(this);
+        m_pingSockets.insert(socket, code);
+        const QString host = code.trimmed().toLower()
+                             + (m_session.isPremium() ? QStringLiteral(".gw.zoneblade.com")
+                                                      : QStringLiteral(".free.zoneblade.com"));
+        const qint64 started = QDateTime::currentMSecsSinceEpoch();
+        connect(socket, &QTcpSocket::connected, this, [this, socket, code, started] {
+            finishPingSocket(socket, code, started, true);
+        });
+        connect(socket, &QTcpSocket::errorOccurred, this, [this, socket, code, started] {
+            finishPingSocket(socket, code, started, false);
+        });
+        QTimer::singleShot(1200, socket, [this, socket, code, started] {
+            finishPingSocket(socket, code, started, false);
+        });
+        socket->connectToHost(host, 443);
+    }
+    if (m_pingRunning && m_pingQueue.isEmpty() && m_pingSockets.isEmpty()) {
+        m_pingRunning = false;
+        emit countryPingsChanged();
+    }
+}
+
+void Backend::finishPingSocket(QTcpSocket *socket, const QString &code, qint64 startedMs, bool ok) {
+    if (!m_pingSockets.contains(socket))
+        return;
+    m_pingSockets.remove(socket);
+    socket->disconnect(this);
+    socket->abort();
+    socket->deleteLater();
+    if (ok) {
+        const int elapsed = static_cast<int>(qMax<qint64>(1, QDateTime::currentMSecsSinceEpoch() - startedMs));
+        m_countryPings.insert(code, elapsed);
+    }
+    emit countryPingsChanged();
+    if (m_pingRunning && m_pingQueue.isEmpty() && m_pingSockets.isEmpty()) {
+        m_pingRunning = false;
+        emit countryPingsChanged();
+    }
+    pumpPingQueue();
+}
+
+void Backend::resetTrafficStats() {
+    m_sessionTrafficBytes = 0;
+    m_sessionDownloadBytes = 0;
+    m_sessionUploadBytes = 0;
+    m_currentSpeed = 0.0;
+    m_speedHistory.clear();
+    emit trafficChanged();
+}
+
+void Backend::resetSettings() {
+    if (connected() || connecting())
+        disconnectVpn();
+    stopCountryPingTest();
+    QSettings settings(m_settingsPath, QSettings::IniFormat);
+    settings.clear();
+    settings.sync();
+    loadSettings();
+    m_api.setUpstreamProxy(m_upstreamProxy);
+    m_updates.setUpstreamProxy(m_upstreamProxy);
+    resolveSingBox();
+    ensureCountryAllowed();
+    emit settingsChanged();
+    emit countriesChanged();
+    emit statusChanged();
+}
+
 void Backend::clearEngineLog() {
     m_engine.clearLog();
 }
@@ -614,11 +1068,14 @@ void Backend::setCountry(const QString &code) {
         m_exitCountry.clear();
         m_exitError.clear();
         emit statusChanged();
-        if (writeEngineConfig() && m_engine.isRunning())
-            m_engine.reload(m_configPath);
-        if (connected() || connecting())
-            setStatus("connecting",
-                      tr("Connecting to %1…").arg(zb::countryName(m_country)));
+        if (writeEngineConfig()) {
+            if (m_engine.isRunning())
+                m_engine.reload(m_configPath);
+            else
+                m_reloadOnEngineReady = true;
+        }
+        setStatus("connecting",
+                  tr("Connecting to %1…").arg(zb::countryName(m_country)));
     }
 }
 
@@ -628,13 +1085,16 @@ void Backend::setUseSystemProxy(bool enabled) {
     m_useSystemProxy = enabled;
     saveSettings();
     emit settingsChanged();
-    if (m_mode != "proxy" || !connected())
+    if (m_mode != "proxy" || (!connected() && !connecting()))
         return;
-    if (enabled) {
-        enableSystemProxy();
-    } else {
+    if (!enabled) {
         disableSystemProxy();
+        return;
     }
+    // Apply only once sing-box is listening; while it is still starting,
+    // onEngineRunning() will enable the system proxy when it becomes ready.
+    if (m_engine.isRunning())
+        enableSystemProxy();
 }
 
 void Backend::setConfiguredProxyPort(int port) {
@@ -1177,11 +1637,15 @@ QVariantList Backend::countries() const {
     for (const QString &code : ordered)
         rest.removeAll(code);
     ordered << rest;
+    const bool showAll = m_session.isPremium() || m_showPremiumCountries;
     QVariantList list;
     for (const QString &code : ordered) {
+        if (!showAll && !free.contains(code))
+            continue;
         QVariantMap map;
         map.insert("code", code);
         map.insert("name", zb::countryName(code));
+        map.insert("city", countryCity(code));
         map.insert("flag", zb::countryFlag(code));
         map.insert("flagUrl", flagUrl(code));
         map.insert("busy", m_status.busyCountries.contains(code));
@@ -1258,6 +1722,14 @@ QString Backend::sessionTrafficText() const {
     return zb::formatBytes(m_sessionTrafficBytes);
 }
 
+QString Backend::sessionDownloadText() const {
+    return zb::formatBytes(m_sessionDownloadBytes);
+}
+
+QString Backend::sessionUploadText() const {
+    return zb::formatBytes(m_sessionUploadBytes);
+}
+
 QVariantList Backend::speedHistory() const {
     QVariantList list;
     list.reserve(m_speedHistory.size());
@@ -1271,6 +1743,8 @@ void Backend::startTrafficMonitor() {
     m_trafficPrevUp = 0;
     m_trafficPrimed = false;
     m_sessionTrafficBytes = 0;
+    m_sessionDownloadBytes = 0;
+    m_sessionUploadBytes = 0;
     m_currentSpeed = 0.0;
     m_speedHistory.clear();
     if (m_trafficReply) {
@@ -1295,6 +1769,8 @@ void Backend::stopTrafficMonitor() {
     m_trafficPrevDown = 0;
     m_trafficPrevUp = 0;
     m_sessionTrafficBytes = 0;
+    m_sessionDownloadBytes = 0;
+    m_sessionUploadBytes = 0;
     m_trafficPrimed = false;
     m_currentSpeed = 0.0;
     m_speedHistory.clear();
@@ -1325,7 +1801,11 @@ void Backend::pollTraffic() {
         const qint64 up = static_cast<qint64>(object.value("uploadTotal").toDouble());
         double speed = 0.0;
         if (m_trafficPrimed && down >= m_trafficPrevDown && up >= m_trafficPrevUp) {
-            const qint64 delta = (down - m_trafficPrevDown) + (up - m_trafficPrevUp);
+            const qint64 downDelta = down - m_trafficPrevDown;
+            const qint64 upDelta = up - m_trafficPrevUp;
+            const qint64 delta = downDelta + upDelta;
+            m_sessionDownloadBytes += downDelta;
+            m_sessionUploadBytes += upDelta;
             m_sessionTrafficBytes += delta;
             speed = static_cast<double>(delta);
         }
@@ -1354,6 +1834,31 @@ bool Backend::writeFile(const QString &path, const QByteArray &data, bool privat
     return file.commit();
 }
 
+QString Backend::resolveTunHost(const QString &host, bool allowPrivate) {
+    const QString cleaned = host.trimmed();
+    if (cleaned.isEmpty())
+        return {};
+    QHostAddress literal;
+    if (literal.setAddress(cleaned))
+        return {};
+    const QString key = QString(allowPrivate ? "p:" : "g:") + cleaned.toLower();
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    const auto cached = m_tunHostCache.constFind(key);
+    if (cached != m_tunHostCache.constEnd() && now >= cached->second &&
+        now - cached->second < 5 * 60 * 1000) {
+        return cached->first;
+    }
+    const QHostInfo info = QHostInfo::fromName(cleaned);
+    QStringList addresses;
+    if (info.error() == QHostInfo::NoError) {
+        for (const QHostAddress &address : info.addresses())
+            addresses << address.toString();
+    }
+    const QString resolved = zb::usableResolvedAddress(addresses, allowPrivate);
+    m_tunHostCache.insert(key, {resolved, now});
+    return resolved;
+}
+
 bool Backend::writeEngineConfig() {
     zb::VpnOptions options;
     options.upstreamProxy = m_upstreamProxy;
@@ -1367,10 +1872,18 @@ bool Backend::writeEngineConfig() {
     options.connectTimeoutSec = m_connectTimeoutSec;
     options.logLevel = m_logLevel;
     if (m_mode == "tun") {
+        // Pin the gateway to a real public address when the host resolver has
+        // one. On many networks fixed-IP DoH bootstrap servers are blocked,
+        // while the system resolver works; pinning keeps TLS SNI as the
+        // original hostname and removes sing-box's dependency on that DoH.
+        options.gatewayAddress =
+            resolveTunHost(zb::proxyHost(m_country, m_session.isPremium()), false);
         const zb::UpstreamProxy upstream = zb::parseUpstreamProxy(m_upstreamProxy);
-        if (upstream.configured && upstream.valid)
+        if (upstream.configured && upstream.valid) {
+            options.upstreamAddress = resolveTunHost(upstream.host, true);
             options.tunBypassProcessNames =
                 zb::localListenProcessNames(upstream.host, upstream.port);
+        }
     }
     const QJsonObject config = zb::buildSingBoxConfig(m_mode, m_session, m_country, m_activeProxyPort,
                                                        m_activeSocksPort, m_activeApiPort, m_apiSecret, options);
@@ -1483,6 +1996,7 @@ void Backend::startEngine() {
     m_activeProxyPort = m_mode == "proxy" ? httpPort : 0;
     m_activeSocksPort = m_mode == "proxy" ? socksPort : 0;
     m_activeApiPort = apiPort;
+    m_tunHostCache.clear();
     m_apiSecret.clear();
     const QString alphabet = QStringLiteral("0123456789abcdef");
     for (int i = 0; i < 32; ++i)
