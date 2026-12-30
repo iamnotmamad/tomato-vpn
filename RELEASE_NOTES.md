@@ -8,8 +8,9 @@
   `sing-box exited with code 127 before it was ready` and
   `undefined symbol: BrotliDecoderAttachDictionary` when an external CGO-enabled `sing-box`
   inherited the AppDir's older bundled `libbrotlidec.so.1` from `LD_LIBRARY_PATH`.
-  `packaging/linux/AppRun` now exports `ZONEBLADE_SINGBOX_LD_LIBRARY_PATH` (excluding
-  `$APP_DIR/usr/lib`, keeping `$APP_DIR/usr/bin` for `libcronet.so`), `src/engine.cpp` applies
+  `packaging/linux/AppRun` now exports `ZONEBLADE_SINGBOX_LD_LIBRARY_PATH` (stripping any
+  inherited `$APP_DIR/usr/lib` even when launched indirectly through the `tomato` launcher,
+  while keeping `$APP_DIR/usr/bin` for `libcronet.so`), `src/engine.cpp` applies
   that search path only to the Linux `sing-box` child process, and `bin/package-linux` removes
   stale bundled brotli libraries. Qt WebEngine still uses the bundled Qt runtime, and no
   connection, sing-box, account or settings logic was changed.

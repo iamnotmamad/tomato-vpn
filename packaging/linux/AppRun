@@ -12,8 +12,22 @@ export LD_LIBRARY_PATH="$APP_DIR/usr/lib:$APP_DIR/usr/bin${base_ld_library_path:
 # An external CGO-enabled sing-box may need newer system libraries (for example
 # libbrotlidec.so.1 with BrotliDecoderAttachDictionary) than the Qt runtime
 # bundled here. Pass the sing-box child a search path without $APP_DIR/usr/lib
-# while keeping $APP_DIR/usr/bin for libcronet.so.
-export ZONEBLADE_SINGBOX_LD_LIBRARY_PATH="$APP_DIR/usr/bin${base_ld_library_path:+:$base_ld_library_path}"
+# while keeping $APP_DIR/usr/bin for libcronet.so. The launcher can invoke AppRun
+# indirectly (tomato connect -> tomato --connect -> AppRun), so $APP_DIR/usr/lib
+# may already be present in LD_LIBRARY_PATH; strip every copy of it here.
+singbox_ld=""
+saved_ifs="${IFS-}"
+IFS=:
+for dir in $base_ld_library_path; do
+  [ -n "$dir" ] || continue
+  [ "$dir" = "$APP_DIR/usr/lib" ] && continue
+  case ":$singbox_ld:" in
+    *":$dir:"*) ;;
+    *) singbox_ld="${singbox_ld:+$singbox_ld:}$dir" ;;
+  esac
+done
+IFS="$saved_ifs"
+export ZONEBLADE_SINGBOX_LD_LIBRARY_PATH="$APP_DIR/usr/bin${singbox_ld:+:$singbox_ld}"
 # Qt WebEngine is bundled with the app; point Chromium at its runtime files so
 # the human check works even when the host has no Qt WebEngine installed.
 export QTWEBENGINEPROCESS_PATH="${QTWEBENGINEPROCESS_PATH:-$APP_DIR/usr/libexec/QtWebEngineProcess}"
