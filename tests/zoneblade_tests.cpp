@@ -2491,14 +2491,16 @@ private slots:
             };
             return connect->isVisible() && location->isVisible() && traffic->isVisible()
                    && status->isVisible() && nav->isVisible() && inside(connect)
-                   && inside(location) && inside(traffic) && bottom(traffic) <= top(nav) + 0.5;
+                   && inside(location) && inside(traffic) && inside(nav)
+                   && inside(heroMap) && inside(status)
+                   && top(traffic) >= bottom(location) - 0.5;
         };
         QTRY_VERIFY_WITH_TIMEOUT(fits(), 5000);
-        window->resize(820, 620);
+        window->resize(900, 680);
         QTRY_VERIFY_WITH_TIMEOUT(fits(), 5000);
-        window->resize(673, 743);
+        window->resize(1120, 760);
         QTRY_VERIFY_WITH_TIMEOUT(fits(), 5000);
-        window->resize(1000, 740);
+        window->resize(1440, 900);
         QTRY_VERIFY_WITH_TIMEOUT(fits(), 5000);
         QVERIFY(!item(window->contentItem(), "usageCard"));
         QVERIFY(!item(window->contentItem(), "usedText"));

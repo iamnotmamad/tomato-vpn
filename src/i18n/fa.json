@@ -300,5 +300,7 @@
   "sing-box is not running.": "sing-box در حال اجرا نیست.",
   "sing-box stopped unexpectedly (exit %1).%2": "sing-box به‌طور غیرمنتظره متوقف شد (خروج %1).%2",
   "sing-box stopped while reloading (exit %1).%2": "sing-box هنگام بارگذاری مجدد متوقف شد (خروج %1).%2",
-  "sing-box was not found. Install sing-box 1.12 or newer, or set its path in Settings.": "sing-box پیدا نشد. sing-box نسخه 1.12 یا جدیدتر را نصب کنید یا مسیر آن را در تنظیمات تعیین کنید."
+  "sing-box was not found. Install sing-box 1.12 or newer, or set its path in Settings.": "sing-box پیدا نشد. sing-box نسخه 1.12 یا جدیدتر را نصب کنید یا مسیر آن را در تنظیمات تعیین کنید.",
+  "Public IP": "آی‌پی عمومی",
+  "ms": "ms"
 }

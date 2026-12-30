@@ -300,5 +300,7 @@
   "sing-box is not running.": "sing-box kører ikke.",
   "sing-box stopped unexpectedly (exit %1).%2": "sing-box stoppede uventet (afslutningskode %1).%2",
   "sing-box stopped while reloading (exit %1).%2": "sing-box stoppede under genindlæsning (afslutningskode %1).%2",
-  "sing-box was not found. Install sing-box 1.12 or newer, or set its path in Settings.": "sing-box blev ikke fundet. Installer sing-box 1.12 eller nyere, eller angiv stien i Indstillinger."
+  "sing-box was not found. Install sing-box 1.12 or newer, or set its path in Settings.": "sing-box blev ikke fundet. Installer sing-box 1.12 eller nyere, eller angiv stien i Indstillinger.",
+  "Public IP": "Offentlig IP",
+  "ms": "ms"
 }

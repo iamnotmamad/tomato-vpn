@@ -167,7 +167,7 @@ Item {
     }
 
     // Header: shield tile, title, subtitle and close button.
-    Item {
+    RowLayout {
         id: header
         anchors.left: parent.left
         anchors.right: parent.right
@@ -175,16 +175,61 @@ Item {
         anchors.leftMargin: 18
         anchors.rightMargin: 18
         anchors.topMargin: 16
-        height: 96
+        spacing: 10
+
+        Rectangle {
+            id: titleTile
+            Layout.preferredWidth: 42
+            Layout.preferredHeight: 42
+            Layout.alignment: Qt.AlignTop
+            radius: 13
+            color: root.cardColor
+            border.width: 1
+            border.color: root.borderColor
+            ZbHumanIcon {
+                anchors.centerIn: parent
+                iconName: "shield-check"
+                px: 23
+                color: root.softColor
+            }
+        }
+
+        ColumnLayout {
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            spacing: 1
+            Label {
+                Layout.fillWidth: true
+                text: qsTr("Security check")
+                font.pixelSize: 23
+                font.weight: Font.ExtraBold
+                color: root.textColor
+                elide: Text.ElideRight
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 6
+                ZbHumanIcon {
+                    iconName: "user"
+                    px: 13
+                    color: root.mutedColor
+                }
+                Label {
+                    Layout.fillWidth: true
+                    text: qsTr("Complete the check to continue")
+                    font.pixelSize: 12
+                    color: root.mutedColor
+                    elide: Text.ElideRight
+                }
+            }
+        }
 
         Button {
             id: closeButton
             objectName: "humanCancelButton"
-            anchors.left: root.rightToLeft ? parent.left : undefined
-            anchors.right: root.rightToLeft ? undefined : parent.right
-            anchors.top: parent.top
-            width: 40
-            height: 40
+            Layout.preferredWidth: 40
+            Layout.preferredHeight: 40
+            Layout.alignment: Qt.AlignTop
             focusPolicy: Qt.NoFocus
             onClicked: root.cancelled()
             Accessible.name: qsTr("Close")
@@ -201,62 +246,6 @@ Item {
                     px: 16
                     color: root.mutedColor
                 }
-            }
-        }
-
-        Rectangle {
-            id: titleTile
-            anchors.left: root.rightToLeft ? undefined : parent.left
-            anchors.right: root.rightToLeft ? parent.right : undefined
-            anchors.top: parent.top
-            width: 42
-            height: 42
-            radius: 13
-            color: root.cardColor
-            border.width: 1
-            border.color: root.borderColor
-            ZbHumanIcon {
-                anchors.centerIn: parent
-                iconName: "shield-check"
-                px: 23
-                color: root.softColor
-            }
-        }
-
-        Label {
-            anchors.left: root.rightToLeft ? closeButton.right : titleTile.right
-            anchors.leftMargin: 10
-            anchors.right: root.rightToLeft ? titleTile.left : closeButton.left
-            anchors.rightMargin: 10
-            anchors.top: parent.top
-            anchors.topMargin: 1
-            horizontalAlignment: root.rightToLeft ? Text.AlignRight : Text.AlignLeft
-            text: qsTr("Security check")
-            font.pixelSize: 23
-            font.weight: Font.ExtraBold
-            color: root.textColor
-            elide: Text.ElideRight
-        }
-
-        RowLayout {
-            anchors.left: root.rightToLeft ? closeButton.right : titleTile.right
-            anchors.leftMargin: 10
-            anchors.right: root.rightToLeft ? titleTile.left : closeButton.left
-            anchors.rightMargin: 10
-            anchors.top: parent.top
-            anchors.topMargin: 42
-            spacing: 6
-            ZbHumanIcon {
-                iconName: "user"
-                px: 13
-                color: root.mutedColor
-            }
-            Label {
-                Layout.fillWidth: true
-                text: qsTr("Complete the check to continue")
-                font.pixelSize: 12
-                color: root.mutedColor
-                elide: Text.ElideRight
             }
         }
     }
