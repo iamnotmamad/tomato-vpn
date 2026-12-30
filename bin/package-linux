@@ -197,6 +197,11 @@ fi
 
 # Drop optional plugin directories and the temporary dependency stubs.
 rm -rf "$appdir/usr/plugins/sqldrivers" "$appdir/usr/plugins/position"
+# linuxdeploy copies the build host's libbrotlidec/libbrotlicommon for Qt WebEngine.
+# On older hosts those copies are too old for external CGO-enabled sing-box
+# binaries (which need BrotliDecoderAttachDictionary), so let Qt resolve brotli
+# from the system instead of bundling stale copies.
+rm -f "$appdir/usr/lib/libbrotlidec.so.1"* "$appdir/usr/lib/libbrotlicommon.so.1"*
 if [ "${#stub_names[@]}" -gt 0 ]; then
   for lib in "${stub_names[@]}"; do
     if [ -n "$lib" ]; then

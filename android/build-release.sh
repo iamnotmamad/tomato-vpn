@@ -127,8 +127,7 @@ if ! env \
 fi
 unset PASS
 
-APK="$SCRIPT_DIR/app/build/outputs/apk/release/app-release.apk"
-[[ -f "$APK" ]] || fail "Signed release APK was not produced at $APK"
+RELEASE_DIR="$SCRIPT_DIR/app/build/outputs/apk/release"
 
 VERSION="$(sed -nE 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' "$SCRIPT_DIR/app/build.gradle.kts" | head -n1)"
 [[ -n "$VERSION" ]] || VERSION="0.2.0"
@@ -142,25 +141,39 @@ for candidate in "$SDK_DIR/build-tools/36.0.0/apksigner" "$SDK_DIR"/build-tools/
 done
 [[ -n "$APKSIGNER" ]] || fail "apksigner was not found under $SDK_DIR/build-tools."
 
-echo
-echo "Verifying the APK signature..."
-SIGN_LOG="$(mktemp)"
-if ! "$APKSIGNER" verify --verbose --print-certs "$APK" >/dev/null 2>"$SIGN_LOG"; then
-    cat "$SIGN_LOG" >&2
-    rm -f "$SIGN_LOG"
-    fail "APK signature verification failed."
+# The app builds one signed APK per ABI (no universal APK).
+shopt -s nullglob
+APKS=("$RELEASE_DIR"/app-*-release.apk)
+if [[ ${#APKS[@]} -eq 0 ]]; then
+    APKS=("$RELEASE_DIR/app-release.apk")
 fi
-rm -f "$SIGN_LOG"
+[[ -f "${APKS[0]}" ]] || fail "No signed release APK was produced in $RELEASE_DIR"
 
 mkdir -p "$DIST_DIR"
-OUT="$DIST_DIR/TomatoVPN-${VERSION}-android.apk"
-cp -f "$APK" "$OUT"
-
 echo
-bold "Done! Signed release APK:"
-echo "  $OUT"
-echo "  Size:   $(du -h "$OUT" | cut -f1)"
-echo "  SHA256: $(sha256sum "$OUT" | cut -d' ' -f1)"
+bold "Done! Signed release APKs:"
+for APK in "${APKS[@]}"; do
+    echo "Verifying the APK signature: $(basename "$APK")..."
+    SIGN_LOG="$(mktemp)"
+    if ! "$APKSIGNER" verify --verbose --print-certs "$APK" >/dev/null 2>"$SIGN_LOG"; then
+        cat "$SIGN_LOG" >&2
+        rm -f "$SIGN_LOG"
+        fail "APK signature verification failed for $APK."
+    fi
+    rm -f "$SIGN_LOG"
+
+    APK_NAME="$(basename "$APK")"
+    ABI="$(printf '%s\n' "$APK_NAME" | sed -nE 's/^app-([a-zA-Z0-9_-]+)-release\.apk$/\1/p')"
+    if [[ -z "$ABI" ]]; then
+        OUT="$DIST_DIR/TomatoVPN-${VERSION}-android.apk"
+    else
+        OUT="$DIST_DIR/TomatoVPN-${VERSION}-android-${ABI}.apk"
+    fi
+    cp -f "$APK" "$OUT"
+    echo "  $OUT"
+    echo "  Size:   $(du -h "$OUT" | cut -f1)"
+    echo "  SHA256: $(sha256sum "$OUT" | cut -d' ' -f1)"
+done
 echo
 echo "Signing verified with $APKSIGNER"
 # foot -H keeps the window open so the result stays visible.

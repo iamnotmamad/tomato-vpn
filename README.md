@@ -72,6 +72,16 @@ tomato version
 tomato help
 ```
 
+**Linux `sing-box` library isolation:** the AppDir bundles the Qt/Qt WebEngine runtime in
+`$APP_DIR/usr/lib` (needed by the app itself), but an external CGO-enabled `sing-box` binary
+can require newer system libraries such as `libbrotlidec.so.1` with
+`BrotliDecoderAttachDictionary`. `packaging/linux/AppRun` now exports
+`ZONEBLADE_SINGBOX_LD_LIBRARY_PATH` (excluding `$APP_DIR/usr/lib`, keeping `$APP_DIR/usr/bin`
+for `libcronet.so`), `src/engine.cpp` applies it only to the `sing-box` child process on Linux,
+and `bin/package-linux` removes stale bundled brotli copies. This fixes an AppImage/portable
+startup failure of `sing-box exited with code 127 before it was ready` without touching
+connection, account or settings logic.
+
 Portable alternatives:
 
 ```bash
@@ -292,14 +302,15 @@ with `sdk.dir=...`).
 Build and sign the release APK with `android/build-release.sh`; it creates or unlocks a
 dedicated release keystore under `android/keystore/` (gitignored), builds
 `:app:assembleRelease` (never a debug build), verifies the signature with `apksigner` and
-writes `dist/TomatoVPN-<version>-android.apk`. The signing password is requested
+writes `dist/TomatoVPN-<version>-android-arm64-v8a.apk` and
+`dist/TomatoVPN-<version>-android-x86_64.apk`. The signing password is requested
 interactively and is never written to disk. For scripting, export
 `ZONEBLADE_KEYSTORE`, `ZONEBLADE_STORE_PASSWORD`, `ZONEBLADE_KEY_PASSWORD` and
 `ZONEBLADE_KEY_ALIAS` and run:
 
 ```bash
 android/build-release.sh
-adb install -r dist/TomatoVPN-<version>-android.apk
+adb install -r dist/TomatoVPN-<version>-android-arm64-v8a.apk
 ```
 
 Output: signed, non-debuggable per-ABI release APKs (arm64-v8a and x86_64). Debug builds are
@@ -358,6 +369,50 @@ source in `android/app/src/main/java/`. No NDK is required to build the APK. `ar
 - Access tokens are refreshed proactively (on connect with a 60 s safety margin and by a service
   ticker every 5 minutes when under 15 minutes remain); the rotated token triggers a config
   reload, and 401 signs the device out while 403 marks it suspended.
+
+### Tomato UI (Android)
+
+The Android view layer (`MainActivity.kt`, `Localization.kt`, `Session.kt`, and the
+`zb_ic_*` vector icons in `android/app/src/main/res/drawable/`) was rebuilt to match the fixed
+dark Tomato reference layout in Persian RTL. Only the UI/skin was replaced; connection,
+sing-box/libbox, account, registration, and settings logic are unchanged.
+
+- **Theme and navigation:** fixed dark Tomato palette (`#151519` background, `#1C1D21` cards,
+  `#32343A` thin borders, `#EDEBED` text, `#E02F1F` tomato-red accent only; no Arman blue,
+  gradients, or heavy shadows). Rounded cards with thin borders, native minimal look, every
+  text paired with an icon, and no onboarding/welcome screens. Bottom navigation has exactly
+  two icon tabs — «خانه» and «تنظیمات» — and respects system bars/gesture insets so it is
+  never clipped (`targetSdk 35`).
+- **Home (single non-scrolling screen):** narrow header with only the Tomato logo and
+  «Tomato VPN»; a flat circular red power button over the dotted world map; «قطع» status and
+  «برای اتصال ضربه بزنید» subtitle; a three-segment mode control with icons for «تمام برنامه‌ها» /
+  «برنامه‌های انتخابی» / «پروکسی»; one dynamic description line; location card (pin, «لوکیشن»,
+  «لوکیشن پیشنهادی», chevron) opening the Servers page; and volume card (infinity, «حجم»,
+  «نامحدود», chevron). No country quick grid, separate public-IP card, or giant connect card.
+- **Connection states:** first tap shows «در حال اتصال»; a second tap cancels immediately.
+  «متصل» is shown only after the public exit IP is verified. If no IP arrives within 10 seconds,
+  the status becomes «مشکل اتصال» with a retry hint.
+- **Servers page:** the entire page, including the «سرورها» back header, scrolls together.
+  «خودکار» has «پیشنهادی» and «سریع‌ترین» rows (icon, description, ping pill, radio) and
+  auto-selects the lowest-ping server. «لوکیشن‌ها» shows «در حال تست… ممکن است یک دقیقه طول
+  بکشد» with a «توقف» button and progress bar, then flag, country name, ping pill, and radio
+  for each location. Premium countries are hidden unless enabled in Settings. No bottom nav.
+- **Settings page:** «تنظیمات» title and search field with icon; scrolling content above the
+  fixed bottom nav. Groups: «عمومی» (عمومی، سرورها، حساب‌ها), «شبکه» (اتصال، مسیریابی، DNS),
+  «اگر زون بلید مسدود است» (WARP، سرور رله، فرگمنت TLS، پروکسی بالادستی), «برنامه» (مصرف
+  داده، لاگ‌ها، درباره), and a red «تنظیم مجدد به حالت پیش‌فرض» row without chevron with a
+  confirmation dialog. No extra Tomato rows on the main Settings screen.
+- **Settings subpages:** each row opens its own back-arrow screen with card-like groups and
+  icon + text + switch/chevron/value rows: عمومی (language, fixed dark Tomato theme, premium
+  countries, captcha guide), سرورها (auto mode, ping on open, premium countries, retest),
+  حساب‌ها (temporary device account, status, plan, recreate/link/sign out), اتصال (mode, app
+  picker, auto-connect, auto-reconnect, kill switch, 10s timeout, protocol, transport, port,
+  advanced options, notifications), مسیریابی, DNS, WARP, سرور رله, فرگمنت TLS,
+  پروکسی بالادستی, مصرف داده, لاگ‌ها (search, timestamped entries, copy/share, red clear),
+  درباره, and تنظیم مجدد. No bottom nav on subpages.
+- **Performance:** the per-app picker opens instantly with an asynchronously loaded, cached
+  launchable-app list and lazily cached icons; Settings builds its lightweight rows without any
+  heavy work on open.
 
 ### Android notes and verification
 

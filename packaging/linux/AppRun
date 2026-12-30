@@ -7,7 +7,13 @@ if [ -n "${APPDIR:-}" ]; then
 else
   APP_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 fi
-export LD_LIBRARY_PATH="$APP_DIR/usr/lib:$APP_DIR/usr/bin${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+base_ld_library_path="${LD_LIBRARY_PATH:-}"
+export LD_LIBRARY_PATH="$APP_DIR/usr/lib:$APP_DIR/usr/bin${base_ld_library_path:+:$base_ld_library_path}"
+# An external CGO-enabled sing-box may need newer system libraries (for example
+# libbrotlidec.so.1 with BrotliDecoderAttachDictionary) than the Qt runtime
+# bundled here. Pass the sing-box child a search path without $APP_DIR/usr/lib
+# while keeping $APP_DIR/usr/bin for libcronet.so.
+export ZONEBLADE_SINGBOX_LD_LIBRARY_PATH="$APP_DIR/usr/bin${base_ld_library_path:+:$base_ld_library_path}"
 # Qt WebEngine is bundled with the app; point Chromium at its runtime files so
 # the human check works even when the host has no Qt WebEngine installed.
 export QTWEBENGINEPROCESS_PATH="${QTWEBENGINEPROCESS_PATH:-$APP_DIR/usr/libexec/QtWebEngineProcess}"

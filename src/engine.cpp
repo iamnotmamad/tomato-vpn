@@ -327,6 +327,18 @@ bool Engine::start(const QString &binary, const QString &configPath, int apiPort
     });
     connect(m_process, &QProcess::finished, this, &Engine::onProcessFinished);
 
+#if defined(Q_OS_LINUX)
+    // AppRun provides a library search path for sing-box that excludes the
+    // bundled Qt libraries, so an external CGO-enabled sing-box resolves
+    // system dependencies (such as brotli) from the host.
+    if (const QString childLd = qEnvironmentVariable("ZONEBLADE_SINGBOX_LD_LIBRARY_PATH");
+        !childLd.isEmpty()) {
+        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        env.insert(QStringLiteral("LD_LIBRARY_PATH"), childLd);
+        m_process->setProcessEnvironment(env);
+    }
+#endif
+
     if (!elevated) {
         m_process->start(binary, {"run", "-c", configPath});
     } else {
