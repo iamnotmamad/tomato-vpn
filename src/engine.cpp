@@ -212,7 +212,10 @@ QString Engine::findBinary() {
                         QString();
 #endif
     QStringList candidates;
-    if (const QString fromEnv = qEnvironmentVariable("ZONEBLADE_SINGBOX"); !fromEnv.isEmpty())
+    QString fromEnv = qEnvironmentVariable("TOMATO_SINGBOX");
+    if (fromEnv.isEmpty())
+        fromEnv = qEnvironmentVariable("ZONEBLADE_SINGBOX");
+    if (!fromEnv.isEmpty())
         candidates << fromEnv;
     const QString appDir = QCoreApplication::applicationDirPath();
     candidates << appDir + '/' + exe << appDir + "/../lib/zoneblade/" + exe

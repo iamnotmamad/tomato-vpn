@@ -17,10 +17,10 @@ fun signingValue(envName: String, legacyEnvName: String, propName: String): Stri
         ?: System.getenv(legacyEnvName)?.takeIf { it.isNotBlank() }
         ?: keystoreProperties.getProperty(propName)?.takeIf { it.isNotBlank() }
 
-val releaseStorePath = signingValue("ZONEBLADE_KEYSTORE", "TOMATO_KEYSTORE", "storeFile")
-val releaseStorePassword = signingValue("ZONEBLADE_STORE_PASSWORD", "TOMATO_STORE_PASSWORD", "storePassword")
-val releaseKeyAlias = signingValue("ZONEBLADE_KEY_ALIAS", "TOMATO_KEY_ALIAS", "keyAlias") ?: "zoneblade"
-val releaseKeyPassword = signingValue("ZONEBLADE_KEY_PASSWORD", "TOMATO_KEY_PASSWORD", "keyPassword") ?: releaseStorePassword
+val releaseStorePath = signingValue("TOMATO_KEYSTORE", "ZONEBLADE_KEYSTORE", "storeFile")
+val releaseStorePassword = signingValue("TOMATO_STORE_PASSWORD", "ZONEBLADE_STORE_PASSWORD", "storePassword")
+val releaseKeyAlias = signingValue("TOMATO_KEY_ALIAS", "ZONEBLADE_KEY_ALIAS", "keyAlias") ?: "zoneblade"
+val releaseKeyPassword = signingValue("TOMATO_KEY_PASSWORD", "ZONEBLADE_KEY_PASSWORD", "keyPassword") ?: releaseStorePassword
 val releaseSigningReady = releaseStorePath != null &&
     file(releaseStorePath).exists() &&
     !releaseStorePassword.isNullOrEmpty() &&
