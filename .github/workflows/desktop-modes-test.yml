@@ -81,8 +81,6 @@ jobs:
     env:
       RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
       RELEASE_VERSION: ${{ needs.resolve.outputs.version }}
-      INSTALL_ROOT: ${{ runner.temp }}/tomato-installer-linux
-      EVIDENCE_DIR: ${{ runner.temp }}/desktop-linux-evidence
     steps:
       - uses: actions/checkout@v4
 
@@ -110,6 +108,8 @@ jobs:
       - name: Download release installer script and checksum manifest
         run: |
           set -euo pipefail
+          INSTALL_ROOT="$RUNNER_TEMP/tomato-installer-linux"
+          EVIDENCE_DIR="$RUNNER_TEMP/desktop-linux-evidence"
           mkdir -p "$INSTALL_ROOT" "$EVIDENCE_DIR"
           installer="$INSTALL_ROOT/installer.sh"
           curl -fsSL "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$RELEASE_TAG/installer.sh" -o "$installer"
@@ -127,6 +127,8 @@ jobs:
       - name: Install release with installer.sh
         run: |
           set -euo pipefail
+          INSTALL_ROOT="$RUNNER_TEMP/tomato-installer-linux"
+          EVIDENCE_DIR="$RUNNER_TEMP/desktop-linux-evidence"
           install="$INSTALL_ROOT/opt"
           sandbox="$INSTALL_ROOT/sandbox-home"
           mkdir -p "$sandbox" "$install/bin" "$INSTALL_ROOT/xdg-data" "$INSTALL_ROOT/xdg-config" "$INSTALL_ROOT/xdg-cache"
@@ -175,8 +177,8 @@ jobs:
         run: |
           set -euo pipefail
           bash ci/desktop-modes/linux_modes.sh \
-            "$INSTALL_ROOT/opt/bin/tomato" \
-            "$INSTALL_ROOT/opt/app"
+            "$RUNNER_TEMP/tomato-installer-linux/opt/bin/tomato" \
+            "$RUNNER_TEMP/tomato-installer-linux/opt/app"
 
       - name: Upload Linux evidence
         if: always()
