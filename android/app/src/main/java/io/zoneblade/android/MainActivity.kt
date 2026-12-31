@@ -19,6 +19,7 @@ import android.graphics.RectF
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.widget.CheckBox
 import android.graphics.drawable.RippleDrawable
 import android.net.Uri
 import android.net.VpnService
@@ -107,6 +108,7 @@ class MainActivity : Activity() {
     private var pendingConnectAfterRegister = false
     private var autoRegisterTriedThisTap = false
     private var lastStatusLabel = ""
+    private var lastModeIndex = -1
     private var lastRunning = false
     private var country = "GB"
     private var lastFlagCountry = ""
@@ -118,7 +120,13 @@ class MainActivity : Activity() {
     private lateinit var errorText: TextView
     private lateinit var heroHint: TextView
     private lateinit var subtitleIcon: ImageView
+    private lateinit var captionRow: LinearLayout
+    private lateinit var captionIcon: ImageView
+    private lateinit var captionText: TextView
+    private var modeChipViews: List<Triple<FrameLayout, ImageView, TextView>> = emptyList()
     private lateinit var locTileIcon: ImageView
+    private lateinit var modeIndicator: View
+    private lateinit var modeChipsRow: LinearLayout
     private lateinit var locLabel: TextView
     private lateinit var selectedLocationText: TextView
     private lateinit var selectedFlag: ImageView
@@ -162,11 +170,20 @@ class MainActivity : Activity() {
     @Volatile private var serversPingFinished = false
     @Volatile private var serversPendingAutoPick = false
     private var lastFeaturesSignature = ""
+    private var cachedApps: List<AppEntry>? = null
+    private val appIconCache = LruCache<String, Drawable>(128)
+    private val appIconLoading = HashSet<String>()
     private var connectAttemptAt = 0L
     private var connectionTimedOut = false
     private var autoConnectTried = false
     private val flagCache = LruCache<String, Bitmap>(32)
     private var connectGeneration = 0
+
+    private data class AppEntry(
+        val packageName: String,
+        val label: String,
+        val icon: Drawable?,
+    )
 
     private val vpnListener: () -> Unit = {
         val running = VpnState.running
@@ -373,30 +390,80 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) },
         )
 
-        // Android always runs as a full TUN tunnel; there is no per-app
-        // selected-apps mode and no local proxy mode in the app.
-        val modeCard = LinearLayout(this)
-        modeCard.orientation = LinearLayout.HORIZONTAL
-        modeCard.gravity = Gravity.CENTER
-        modeCard.background = rounded(CARD, 28, BORDER)
-        modeCard.setPadding(dp(16), dp(13), dp(16), dp(13))
-        modeCard.addView(icon("tunnel", 17, ACCENT_SOFT))
-        modeCard.addView(
-            textView(t("mode_tunnel"), 13.5f, TEXT, weight = 2),
-            LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) },
+        // Segmented mode selector with a sliding indicator.
+        val modeRow = FrameLayout(this)
+        modeRow.layoutDirection = Loc.direction()
+        modeRow.background = rounded(CARD, 28, BORDER)
+        modeIndicator = View(this)
+        modeIndicator.alpha = 0f // shown once positioned under the active chip
+        modeIndicator.background = rounded(CARD_ACTIVE, 23, BORDER)
+        modeRow.addView(
+            modeIndicator,
+            FrameLayout.LayoutParams(dp(80), dp(46), Gravity.LEFT or Gravity.CENTER_VERTICAL)
+                .apply { leftMargin = dp(5) },
         )
+        val modeChips = LinearLayout(this)
+        modeChipsRow = modeChips
+        modeChips.orientation = LinearLayout.HORIZONTAL
+        modeChips.layoutDirection = Loc.direction()
+        modeChips.setPadding(dp(5), dp(5), dp(5), dp(5))
+        modeRow.addView(modeChips, FrameLayout.LayoutParams(-1, -2))
+        val chips = ArrayList<Triple<FrameLayout, ImageView, TextView>>()
+        fun modeChip(iconName: String, label: String, weight: Float = 1f, action: () -> Unit) {
+            val chip = FrameLayout(this)
+            chip.isClickable = true
+            chip.isFocusable = true
+            chip.setOnClickListener { action() }
+            val inner = LinearLayout(this)
+            inner.orientation = LinearLayout.HORIZONTAL
+            inner.gravity = Gravity.CENTER
+            inner.setPadding(dp(6), dp(2), dp(6), dp(2))
+            val chipIcon = icon(iconName, 17, MUTED)
+            inner.addView(chipIcon)
+            val chipLabel = textView(label, 12.5f, MUTED, weight = 1)
+            chipLabel.maxLines = 2
+            chipLabel.gravity = Gravity.CENTER
+            chipLabel.setLineSpacing(0f, 1.1f)
+            inner.addView(
+                chipLabel,
+                LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(6) },
+            )
+            chip.addView(inner, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+            chips.add(Triple(chip, chipIcon, chipLabel))
+            modeChips.addView(chip, LinearLayout.LayoutParams(0, dp(46), weight))
+        }
+        modeChip("globe", t("mode_all_apps")) {
+            store.proxyServerMode = false
+            if (store.perAppMode != PER_APP_OFF) {
+                store.perAppMode = PER_APP_OFF; reloadVpnIfRunning()
+            } else render()
+        }
+        modeChip("split", t("mode_selected_apps"), 1.3f) {
+            showPerAppPickerDialog(cachedApps ?: emptyList(), store.perAppPackages) { updated ->
+                if (updated.isNotEmpty()) {
+                    store.proxyServerMode = false
+                    store.perAppPackages = updated
+                    store.perAppMode = PER_APP_ONLY
+                    reloadVpnIfRunning()
+                }
+                render()
+            }
+        }
+        modeChip("tunnel", t("mode_proxy"), 0.85f) { showProxyServerDialog() }
+        modeChipViews = chips
         root.addView(
-            modeCard,
+            modeRow,
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14) },
         )
 
-        // Caption row under the mode card. No sign-up / register action
-        // anywhere: tapping power prepares the device silently.
-        val captionRow = LinearLayout(this)
+        // Caption row under the segmented control. No sign-up / register
+        // action anywhere: tapping power prepares the device silently.
+        captionRow = LinearLayout(this)
         captionRow.orientation = LinearLayout.HORIZONTAL
         captionRow.gravity = Gravity.CENTER
-        captionRow.addView(icon("shield_check", 17, MUTED))
-        val captionText = textView(t("caption_tunnel"), 13f, MUTED)
+        captionIcon = icon("shield_check", 17, MUTED)
+        captionRow.addView(captionIcon)
+        captionText = textView("", 13f, MUTED)
         captionText.maxLines = 2
         captionText.gravity = Gravity.CENTER
         captionText.setLineSpacing(0f, 1.15f)
@@ -1481,7 +1548,11 @@ class MainActivity : Activity() {
     }
 
     private fun render() {
-        val verified = VpnState.running && VpnState.exitIp.isNotEmpty()
+        // Per-app "only" mode bypasses our own UID by design, so the exit IP
+        // can never be verified from this process: running in that mode is
+        // connected, not connecting/problem forever.
+        val verified = VpnState.running &&
+            (VpnState.exitIp.isNotEmpty() || VpnState.unverifiablePerAppOnly)
         val vpnRunning = verified
         val vpnConnecting = VpnState.connecting || (VpnState.running && !verified)
         if (vpnConnecting && connectAttemptAt == 0L) {
@@ -1490,7 +1561,7 @@ class MainActivity : Activity() {
             main.postDelayed({
                 if (generation == connectGeneration &&
                     (VpnState.connecting || VpnState.running) &&
-                    VpnState.exitIp.isEmpty()
+                    VpnState.exitIp.isEmpty() && !VpnState.unverifiablePerAppOnly
                 ) {
                     connectionTimedOut = true
                     render()
@@ -1577,6 +1648,8 @@ class MainActivity : Activity() {
         )
         val (subtitleIconName, subtitle) = when {
             problem -> "refresh" to t("hint_tap_retry")
+            vpnRunning && VpnState.unverifiablePerAppOnly ->
+                "split" to t("caption_selected_apps", store.perAppPackages.size)
             vpnRunning -> "globe" to t("connected_ip_line", VpnState.exitIp, exitCountryName)
             vpnConnecting -> "power" to t("hint_tap_cancel")
             busyText.isNotEmpty() -> "clock" to busyText
@@ -1585,6 +1658,54 @@ class MainActivity : Activity() {
         setIcon(subtitleIcon, subtitleIconName, if (problem) DANGER else MUTED)
         heroHint.text = subtitle
         heroHint.setTextColor(if (problem) DANGER else MUTED)
+
+        // Segmented mode with sliding indicator + caption.
+        val upstreamConfigured = VpnFeatures.parseUpstream(store.upstreamProxy).configured
+        val activeMode = when {
+            store.proxyServerMode -> 2
+            store.perAppMode != PER_APP_OFF -> 1
+            else -> 0
+        }
+        modeChipViews.forEachIndexed { index, (chip, chipIcon, chipLabel) ->
+            val active = index == activeMode
+            chip.background = null
+            chipIcon.setColorFilter(if (active) ACCENT_SOFT else MUTED)
+            chipLabel.setTextColor(if (active) TEXT else MUTED)
+            chipLabel.typeface = if (active) Fonts.bold(this) else Fonts.medium(this)
+        }
+        if (::modeIndicator.isInitialized && modeChipViews.isNotEmpty()) {
+            val animateSlide = lastModeIndex != -1 && lastModeIndex != activeMode
+            lastModeIndex = activeMode
+            val targetChip = modeChipViews[activeMode].first
+            modeChipsRow.post {
+                if (targetChip.width <= 0) return@post
+                val lp = modeIndicator.layoutParams as FrameLayout.LayoutParams
+                if (lp.width != targetChip.width) {
+                    lp.width = targetChip.width
+                    modeIndicator.layoutParams = lp
+                }
+                // Chip left is physical, so this slides correctly in RTL too.
+                val targetX = (targetChip.left - dp(5)).toFloat()
+                if (animateSlide) {
+                    modeIndicator.animate().cancel()
+                    modeIndicator.animate().translationX(targetX)
+                        .setDuration(300L)
+                        .setInterpolator(DecelerateInterpolator(1.8f))
+                        .start()
+                } else {
+                    modeIndicator.translationX = targetX
+                }
+                modeIndicator.alpha = 1f
+            }
+        }
+        captionRow.visibility = View.VISIBLE
+        val (captionIconName, caption) = when (activeMode) {
+            1 -> "split" to t("caption_selected_apps", store.perAppPackages.size)
+            2 -> "tunnel" to t("caption_proxy")
+            else -> "shield_check" to t("caption_all_apps")
+        }
+        setIcon(captionIcon, captionIconName, MUTED)
+        captionText.text = caption
 
         // Location card: suggested (bolt) until a country is picked manually;
         // flag + country name once chosen / connected.
@@ -1608,8 +1729,21 @@ class MainActivity : Activity() {
                 t("direct_rules_invalid", bypassRules.count, bypassRules.invalid.size)
             else -> t("direct_rules", bypassRules.count)
         }
+        val perAppCount = store.perAppPackages.size
+        val perAppSummary = when {
+            store.perAppMode == PER_APP_ONLY && perAppCount > 0 ->
+                t("per_app_only_short", perAppCount)
+            store.perAppMode == PER_APP_EXCLUDE && perAppCount > 0 ->
+                t("per_app_exclude_short", perAppCount)
+            else -> ""
+        }
+        val splitSummary = when {
+            perAppSummary.isEmpty() -> bypassSummary
+            bypassRules.count == 0 -> perAppSummary
+            else -> "$bypassSummary · $perAppSummary"
+        }
         val upstreamInvalid = VpnFeatures.parseUpstream(store.upstreamProxy).let { it.configured && !it.valid }
-        val featuresSignature = listOf(upstreamSummary, store.dnsProvider, store.blockQuic, store.blockIpv6, bypassSummary, store.autoConnect).joinToString("|")
+        val featuresSignature = listOf(upstreamSummary, store.dnsProvider, store.blockQuic, store.blockIpv6, splitSummary, store.autoConnect).joinToString("|")
         if (featuresSignature == lastFeaturesSignature && featuresList.childCount > 0) {
             // unchanged; skip rebuilding rows
         } else {
@@ -1620,7 +1754,7 @@ class MainActivity : Activity() {
             Triple(t("features_dns"), VpnFeatures.dnsProvider(store.dnsProvider).label, false),
             Triple(t("features_block_quic"), if (store.blockQuic) t("on") else t("off"), false),
             Triple(t("features_block_ipv6"), if (store.blockIpv6) t("blocked") else t("off"), false),
-            Triple(t("features_split"), bypassSummary, bypassRules.invalid.isNotEmpty()),
+            Triple(t("features_split"), splitSummary, bypassRules.invalid.isNotEmpty()),
             Triple(t("features_auto"), if (store.autoConnect) t("on") else t("off"), false),
         )
         for ((rowIndex, feature) in featureRows.withIndex()) {
@@ -2383,6 +2517,349 @@ class MainActivity : Activity() {
         startPing()
     }
 
+    private fun loadLaunchableApps(): List<AppEntry> {
+        cachedApps?.let { return it }
+        val pm = packageManager
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val resolved = try {
+            pm.queryIntentActivities(intent, 0)
+        } catch (t: Throwable) {
+            emptyList()
+        }
+        val entries = LinkedHashMap<String, AppEntry>()
+        for (info in resolved) {
+            val activityInfo = info.activityInfo ?: continue
+            val pkg = activityInfo.packageName ?: continue
+            if (pkg.isEmpty() || pkg == packageName || entries.containsKey(pkg)) continue
+            val label = try {
+                info.loadLabel(pm).toString().trim().ifEmpty { pkg }
+            } catch (t: Throwable) {
+                pkg
+            }
+            // Icons load lazily per visible row; loading all upfront is slow.
+            entries[pkg] = AppEntry(pkg, label, null)
+        }
+        val result = entries.values.sortedWith(
+            compareBy<AppEntry> { it.label.lowercase(Locale.ROOT) }.thenBy { it.packageName },
+        )
+        cachedApps = result
+        return result
+    }
+
+    /** App picker (design v2): full page above the bottom nav, count chip,
+     *  search, grouped rows with square checkboxes, confirm button. */
+    private fun showProxyServerDialog() {
+        val types = arrayOf("HTTP", "SOCKS5", "Mixed")
+        val values = arrayOf(PROXY_HTTP, PROXY_SOCKS5, PROXY_MIXED)
+        val current = values.indexOf(store.proxyServerType).coerceAtLeast(0)
+        android.app.AlertDialog.Builder(this)
+            .setTitle(t("mode_proxy") + " · 127.0.0.1:" + PROXY_SERVER_PORT)
+            .setSingleChoiceItems(types, current) { dialog, which ->
+                store.proxyServerType = values[which]
+                store.proxyServerMode = true
+                val addr = "127.0.0.1:" + PROXY_SERVER_PORT
+                val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("proxy", addr))
+                android.widget.Toast.makeText(this, addr, android.widget.Toast.LENGTH_LONG).show()
+                dialog.dismiss(); reloadVpnIfRunning(); render()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun showPerAppPickerDialog(
+        apps: List<AppEntry>,
+        initialSelected: Set<String>,
+        onDone: (Set<String>) -> Unit,
+    ) {
+        var allApps: List<AppEntry> = apps
+        val selected = LinkedHashSet<String>().apply { addAll(initialSelected) }
+        var closed = false
+
+        val overlay = LinearLayout(this)
+        overlay.orientation = LinearLayout.VERTICAL
+        overlay.layoutDirection = Loc.direction()
+        overlay.setBackgroundColor(BG)
+        overlay.isClickable = true
+
+        fun closePage() {
+            if (closed) return
+            closed = true
+            closeOverlayPage = null
+            animateOut(overlay) {}
+        }
+        closeOverlayPage = { closePage(); true }
+
+        // Header: back tile + title/subtitle (v2 back_header).
+        val header = LinearLayout(this)
+        header.orientation = LinearLayout.HORIZONTAL
+        header.gravity = Gravity.CENTER_VERTICAL
+        header.layoutDirection = Loc.direction()
+        val backTile = FrameLayout(this)
+        backTile.background = pressable(rounded(CARD, 13, BORDER))
+        backTile.isClickable = true
+        backTile.isFocusable = true
+        backTile.setOnClickListener { closePage() }
+        val backArrow = icon("arrow_back", 22, TEXT)
+        if (!Loc.isRtl()) backArrow.rotation = 180f
+        backTile.addView(backArrow, FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
+        header.addView(backTile, LinearLayout.LayoutParams(dp(48), dp(48)))
+        val headerCol = LinearLayout(this)
+        headerCol.orientation = LinearLayout.VERTICAL
+        val pickerTitle = textView(t("per_app_picker_title"), 21f, TEXT, weight = 3)
+        pickerTitle.maxLines = 2
+        headerCol.addView(pickerTitle)
+        val headerSubRow = LinearLayout(this)
+        headerSubRow.orientation = LinearLayout.HORIZONTAL
+        headerSubRow.gravity = Gravity.CENTER_VERTICAL
+        headerSubRow.addView(icon("split", 16, MUTED))
+        val headerSub = textView(t("per_app_subtitle"), 13.5f, MUTED)
+        headerSub.maxLines = 2
+        headerSub.setLineSpacing(0f, 1.15f)
+        headerSubRow.addView(
+            headerSub,
+            LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(6) },
+        )
+        headerCol.addView(headerSubRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(3) })
+        header.addView(
+            headerCol,
+            LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(12) },
+        )
+        overlay.addView(header, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+
+        // Selected-count chip.
+        val chip = LinearLayout(this)
+        chip.orientation = LinearLayout.HORIZONTAL
+        chip.gravity = Gravity.CENTER_VERTICAL
+        chip.setPadding(dp(14), dp(9), dp(14), dp(9))
+        chip.background = rounded(PANEL_ALT, 16, BORDER)
+        chip.addView(icon("check", 15, ACCENT_SOFT))
+        val countText = textView("", 13f, ACCENT_SOFT, weight = 2)
+        chip.addView(countText, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(6) })
+        val chipRow = LinearLayout(this)
+        chipRow.orientation = LinearLayout.HORIZONTAL
+        chipRow.layoutDirection = Loc.direction()
+        chipRow.addView(chip, LinearLayout.LayoutParams(-2, -2))
+        overlay.addView(chipRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
+        fun updateCount() {
+            countText.text = when (selected.size) {
+                0 -> t("per_app_none_selected")
+                1 -> t("per_app_selected_one")
+                else -> t("per_app_selected_count", selected.size)
+            }
+        }
+        updateCount()
+
+        val (searchWrap, search) = searchField(t("per_app_search"))
+        overlay.addView(
+            searchWrap,
+            LinearLayout.LayoutParams(-1, dp(58)).apply { topMargin = dp(14) },
+        )
+
+        // Section label + total count.
+        val sectionRow = LinearLayout(this)
+        sectionRow.orientation = LinearLayout.HORIZONTAL
+        sectionRow.gravity = Gravity.CENTER_VERTICAL
+        sectionRow.layoutDirection = Loc.direction()
+        sectionRow.addView(icon("globe", 17, ACCENT_SOFT))
+        sectionRow.addView(
+            textView(t("per_app_installed"), 15f, TEXT, weight = 2),
+            LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(8) },
+        )
+        val totalText = textView("", 12f, FAINT)
+        sectionRow.addView(totalText)
+        overlay.addView(
+            sectionRow,
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(18) },
+        )
+
+        val loadingText = textView(t("per_app_loading"), 14f, MUTED)
+        loadingText.gravity = Gravity.CENTER
+        loadingText.setPadding(0, dp(18), 0, dp(6))
+        loadingText.visibility = if (allApps.isEmpty()) View.VISIBLE else View.GONE
+        overlay.addView(loadingText)
+
+        var filtered: List<AppEntry> = allApps
+        val list = ListView(this)
+        list.divider = null
+        list.dividerHeight = 0
+        list.selector = ColorDrawable(Color.TRANSPARENT)
+        list.background = rounded(CARD, 18, BORDER)
+        list.clipToOutline = true
+        list.isVerticalScrollBarEnabled = false
+        val adapter = object : BaseAdapter() {
+            override fun getCount(): Int = filtered.size
+            override fun getItem(position: Int): Any = filtered[position]
+            override fun getItemId(position: Int): Long = position.toLong()
+
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
+                val entry = filtered[position]
+                val checked = entry.packageName in selected
+                val wrap = LinearLayout(this@MainActivity)
+                wrap.orientation = LinearLayout.VERTICAL
+                wrap.layoutDirection = Loc.direction()
+                if (position > 0) {
+                    val divider = View(this@MainActivity)
+                    divider.setBackgroundColor(BORDER)
+                    divider.layoutParams = LinearLayout.LayoutParams(-1, dp(1)).apply {
+                        marginStart = dp(70)
+                        marginEnd = dp(18)
+                    }
+                    wrap.addView(divider)
+                }
+                val row = LinearLayout(this@MainActivity)
+                row.orientation = LinearLayout.HORIZONTAL
+                row.gravity = Gravity.CENTER_VERTICAL
+                row.layoutDirection = Loc.direction()
+                row.setPadding(dp(18), dp(8), dp(18), dp(8))
+                if (checked) {
+                    row.background = GradientDrawable().apply {
+                        setColor(CARD_ACTIVE)
+                        val top = if (position == 0) dp(17).toFloat() else 0f
+                        val bottom = if (position == filtered.lastIndex) dp(17).toFloat() else 0f
+                        cornerRadii = floatArrayOf(top, top, top, top, bottom, bottom, bottom, bottom)
+                    }
+                }
+                // Square checkbox at the start side (v2).
+                val checkBox = FrameLayout(this@MainActivity)
+                checkBox.background = if (checked) {
+                    rounded(ACCENT, 8)
+                } else {
+                    rounded(INNER, 8, FAINT)
+                }
+                if (checked) {
+                    checkBox.addView(
+                        icon("check", 16, Color.WHITE),
+                        FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER),
+                    )
+                }
+                row.addView(checkBox, LinearLayout.LayoutParams(dp(28), dp(28)))
+
+                val iconView = ImageView(this@MainActivity)
+                iconView.tag = entry.packageName
+                val cachedIcon = appIconCache.get(entry.packageName)
+                if (cachedIcon != null) {
+                    iconView.setImageDrawable(cachedIcon)
+                } else {
+                    if (appIconLoading.add(entry.packageName)) {
+                        Thread {
+                            val loaded = try {
+                                packageManager.getApplicationIcon(entry.packageName)
+                            } catch (_: Throwable) {
+                                null
+                            }
+                            if (loaded != null) appIconCache.put(entry.packageName, loaded)
+                            appIconLoading.remove(entry.packageName)
+                            main.post {
+                                if (iconView.tag == entry.packageName && loaded != null) {
+                                    iconView.setImageDrawable(loaded)
+                                }
+                            }
+                        }.start()
+                    }
+                    iconView.setImageResource(R.drawable.ic_brand)
+                }
+                val iconTile = FrameLayout(this@MainActivity)
+                iconTile.background = rounded(INNER, 12, BORDER)
+                iconTile.clipToOutline = true
+                iconTile.addView(iconView, FrameLayout.LayoutParams(dp(38), dp(38), Gravity.CENTER))
+                row.addView(
+                    iconTile,
+                    LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(14) },
+                )
+
+                val column = LinearLayout(this@MainActivity)
+                column.orientation = LinearLayout.VERTICAL
+                val title = textView(entry.label, 14.5f, TEXT, weight = 2)
+                title.maxLines = 2
+                title.setLineSpacing(0f, 1.12f)
+                title.textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                column.addView(title)
+                val sub = textView(entry.packageName, 12f, FAINT)
+                sub.maxLines = 2
+                sub.setLineSpacing(0f, 1.12f)
+                sub.textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                sub.layoutDirection = View.LAYOUT_DIRECTION_LTR
+                column.addView(sub, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(2) })
+                row.addView(
+                    column,
+                    LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(12) },
+                )
+                row.minimumHeight = dp(66)
+                wrap.addView(row, LinearLayout.LayoutParams(-1, -2))
+                return wrap
+            }
+        }
+        list.adapter = adapter
+        listEntrance(list)
+        overlay.addView(
+            list,
+            LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(14) },
+        )
+
+        fun applyFilter(query: String) {
+            val q = query.trim().lowercase(Locale.ROOT)
+            filtered = if (q.isEmpty()) allApps else allApps.filter {
+                it.label.lowercase(Locale.ROOT).contains(q) ||
+                    it.packageName.lowercase(Locale.ROOT).contains(q)
+            }
+            totalText.text = if (allApps.isEmpty()) "" else t("per_app_count", allApps.size)
+            if (allApps.isNotEmpty() && filtered.isEmpty()) {
+                loadingText.text = t("per_app_no_apps")
+                loadingText.visibility = View.VISIBLE
+            } else if (allApps.isNotEmpty()) {
+                loadingText.visibility = View.GONE
+            }
+            adapter.notifyDataSetChanged()
+        }
+        applyFilter("")
+        search.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                applyFilter(s?.toString().orEmpty())
+            }
+        })
+        list.setOnItemClickListener { _, _, position, _ ->
+            val entry = filtered.getOrNull(position) ?: return@setOnItemClickListener
+            if (!selected.remove(entry.packageName)) selected.add(entry.packageName)
+            updateCount()
+            adapter.notifyDataSetChanged()
+        }
+
+        val confirm = primarySaveButton(t("per_app_confirm")) {
+            val result = selected.toSet()
+            closePage()
+            onDone(result)
+        }
+        overlay.addView(
+            confirm,
+            LinearLayout.LayoutParams(-1, dp(58)).apply { topMargin = dp(16) },
+        )
+
+        shell.addView(overlay, FrameLayout.LayoutParams(-1, -1))
+        registerInsets(
+            overlay, sideDp = 18, topExtraDp = 8, bottomExtraDp = 16, aboveNav = true,
+        )
+        animateIn(overlay, fromYdp = 26, durationMs = 320L)
+        staggerIn(overlay, baseDelayMs = 60L, stepMs = 45L)
+        if (allApps.isEmpty()) {
+            Thread {
+                val loaded = loadLaunchableApps()
+                main.post {
+                    if (isFinishing || isDestroyed || closed) return@post
+                    allApps = loaded
+                    loadingText.visibility = View.GONE
+                    if (loaded.isEmpty()) {
+                        loadingText.text = t("per_app_no_apps")
+                        loadingText.visibility = View.VISIBLE
+                    }
+                    applyFilter(search.text?.toString().orEmpty())
+                }
+            }.start()
+        }
+    }
+
     /** Settings (design v3): grouped nav list -> subpages with grouped
      *  72dp rows, bare TEXT icons, clean switches, primary save buttons. */
     private fun buildSettingsContent(onDone: () -> Unit): View {
@@ -2518,6 +2995,8 @@ class MainActivity : Activity() {
                             store.warpFallback = true
                             store.dnsProvider = "cloudflare"
                             store.bypassList = ""
+                            store.perAppMode = PER_APP_OFF
+                            store.perAppPackages = emptySet()
                             store.autoCountry = false
                             setPrefBool("relayEnabled", false)
                             setPrefString("relayAddress", "")
@@ -2659,6 +3138,53 @@ class MainActivity : Activity() {
 
         // ---------------- Routing ----------------
         run {
+            val modeCard = pageGroupCard(routingPage, t("group_routing_mode"), first = true)
+            fun buildModeCard() {
+                modeCard.removeAllViews()
+                val upstreamConfigured = VpnFeatures.parseUpstream(store.upstreamProxy).configured
+                val onlySelected = store.perAppMode == PER_APP_ONLY
+                addCardRow(
+                    modeCard,
+                    cardRow(
+                        "globe", t("route_all"), t("route_all_sub"),
+                        trailing = radioView(!onlySelected && !upstreamConfigured),
+                    ) {
+                        store.perAppMode = PER_APP_OFF
+                        reloadVpnIfRunning()
+                        buildModeCard()
+                    },
+                )
+                val selectedSub = when (store.perAppPackages.size) {
+                    0 -> t("per_app_none_selected")
+                    1 -> t("per_app_selected_one")
+                    else -> t("per_app_selected_count", store.perAppPackages.size)
+                }
+                addCardRow(
+                    modeCard,
+                    cardRow(
+                        "fork", t("route_selected"), selectedSub,
+                        trailing = radioView(onlySelected),
+                    ) {
+                        showPerAppPickerDialog(cachedApps ?: emptyList(), store.perAppPackages) { updated ->
+                            if (updated.isNotEmpty()) {
+                                store.perAppPackages = updated
+                                store.perAppMode = PER_APP_ONLY
+                                reloadVpnIfRunning()
+                            }
+                            buildModeCard()
+                        }
+                    },
+                )
+                addCardRow(
+                    modeCard,
+                    cardRow(
+                        "tunnel", t("route_proxy"), t("route_proxy_sub"),
+                        trailing = radioView(!onlySelected && upstreamConfigured),
+                    ) { openPage(t("settings_connection_row"), connectionPage) },
+                )
+            }
+            buildModeCard()
+
             val lanEntries = listOf(
                 "192.168.0.0/16", "10.0.0.0/8", "172.16.0.0/12", "*.local",
             )
@@ -2675,7 +3201,7 @@ class MainActivity : Activity() {
                 bypassStatus.text = bypassStatusText(bypassField.text.toString())
             }
 
-            val options = pageGroupCard(routingPage, t("group_network_options"), first = true)
+            val options = pageGroupCard(routingPage, t("group_network_options"))
             val lanSwitch = switchView(lanEnabled()) { value ->
                 if (syncingLan) return@switchView
                 val current = store.bypassList.split(',', '\n', ' ', ';')

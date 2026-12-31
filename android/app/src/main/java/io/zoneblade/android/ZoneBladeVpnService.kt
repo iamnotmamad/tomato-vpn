@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
 import android.net.ConnectivityManager
@@ -70,6 +71,13 @@ object VpnState {
     @Volatile var exitCountry = ""
     /** True when the gateway is chained through the WARP middle layer. */
     @Volatile var viaWarp = false
+    /**
+     * Per-app "only" mode: our own UID bypasses the TUN by design, so the
+     * exit IP can never be verified from this process. UI must treat
+     * running && unverifiablePerAppOnly as connected (exitIp stays empty);
+     * it must NOT show connecting/problem forever.
+     */
+    @Volatile var unverifiablePerAppOnly = false
     /** True while a ZoneBladeVpnService instance exists in this process. */
     @Volatile var serviceAlive = false
     /** Last watchdog/verified-traffic heartbeat (epoch ms), 0 when idle. */
@@ -89,6 +97,7 @@ object VpnState {
         exitIp = ""
         exitCountry = ""
         viaWarp = false
+        unverifiablePerAppOnly = false
         lastHeartbeatMs = 0L
         changed()
         return true
@@ -196,6 +205,7 @@ class ZoneBladeVpnService : VpnService(), PlatformInterface {
     @Volatile private var lastSession: Session? = null
     @Volatile private var warpActive = false
     @Volatile private var warpEscalated = false
+    @Volatile private var lastPerAppSignature: String = ""
     @Volatile private var exitCheckSeq: Int = 0
     private var defaultListener: InterfaceUpdateListener? = null
     private var monitorCallback: ConnectivityManager.NetworkCallback? = null
@@ -274,6 +284,7 @@ class ZoneBladeVpnService : VpnService(), PlatformInterface {
             VpnState.exitIp = ""
             VpnState.exitCountry = ""
             VpnState.viaWarp = false
+            VpnState.unverifiablePerAppOnly = false
             VpnState.lastHeartbeatMs = 0L
             VpnState.changed()
         }
@@ -363,6 +374,7 @@ class ZoneBladeVpnService : VpnService(), PlatformInterface {
         VpnState.exitIp = ""
         VpnState.exitCountry = ""
         VpnState.viaWarp = false
+        VpnState.unverifiablePerAppOnly = false
         VpnState.lastHeartbeatMs = 0L
         VpnState.changed()
         super.onDestroy()
@@ -454,6 +466,7 @@ class ZoneBladeVpnService : VpnService(), PlatformInterface {
         commandServer = null
         if (server != null) closeServerAsync(server)
         closeTun()
+        lastPerAppSignature = ""
         val pending = pendingConnect
         pendingConnect = null
         when {
@@ -513,6 +526,7 @@ class ZoneBladeVpnService : VpnService(), PlatformInterface {
         VpnState.connecting = true
         VpnState.exitIp = ""
         VpnState.exitCountry = ""
+        VpnState.unverifiablePerAppOnly = false
         VpnState.error = ""
         VpnState.changed()
         mainHandler.post {
@@ -530,7 +544,9 @@ class ZoneBladeVpnService : VpnService(), PlatformInterface {
     /**
      * Dead-core detection: probe real traffic through the tunnel every
      * [WATCHDOG_INTERVAL_MS] (this doubles as keepalive through the
-     * gateway/NAT). Two consecutive failures => auto-reconnect.
+     * gateway/NAT). Two consecutive failures => auto-reconnect. In
+     * per-app "only" mode our own traffic bypasses the TUN by design, so
+     * probe gateway reachability instead of the exit IP.
      */
     private fun probeHealth() {
         if (!VpnState.running) return
@@ -544,6 +560,22 @@ class ZoneBladeVpnService : VpnService(), PlatformInterface {
         if (VpnState.exitIp.isEmpty() &&
             System.currentTimeMillis() - connectedAtMs < 60_000L
         ) return
+        val onlyMode = try {
+            SessionStore(this).let { it.proxyServerMode || currentPerAppPlan(it).mode == PER_APP_ONLY }
+        } catch (t: Throwable) {
+            false
+        }
+        if (onlyMode) {
+            // Own UID bypasses the TUN in only-mode: no probe from this
+            // process can verify (or refute) the tunnel. A direct gateway
+            // ping failing may just mean direct is filtered while the
+            // WARP/gateway chain works. Heartbeat only; never reconnect
+            // or escalate based on own-app traffic.
+            VpnState.unverifiablePerAppOnly = true
+            probeFailures = 0
+            VpnState.lastHeartbeatMs = System.currentTimeMillis()
+            return
+        }
         try {
             exitExecutor.execute {
                 val result: Pair<String, String>? = fetchExitIp()
@@ -683,6 +715,14 @@ class ZoneBladeVpnService : VpnService(), PlatformInterface {
                 return
             }
             val store = SessionStore(this)
+            val perApp = currentPerAppPlan(store)
+            // Android can only apply per-app allow/disallow rules when the
+            // VpnService interface is established, so a change must tear
+            // the tunnel down and rebuild it instead of a soft reload.
+            if (VpnState.running && lastPerAppSignature != perApp.signature) {
+                tearDownEngine()
+                touchOp()
+            }
             val activeCountry = allowedCountry(session, country)
             if (activeCountry != country) store.country = activeCountry
             lastSession = session
@@ -709,13 +749,13 @@ class ZoneBladeVpnService : VpnService(), PlatformInterface {
             if (!isCurrent(gen)) return
             VpnState.viaWarp = warpActive
             ensureServer()
-            val config = buildConfig(session, activeCountry, warpReg)
+            val config = buildConfig(session, activeCountry, warpReg, perApp)
             touchOp()
             if (!isCurrent(gen)) return
             acceptTun = true
             commandServer!!.startOrReloadService(
                 config.toString(),
-                buildOverrideOptions(),
+                buildOverrideOptions(perApp),
             )
             touchOp()
             if (!isCurrent(gen)) {
@@ -725,11 +765,13 @@ class ZoneBladeVpnService : VpnService(), PlatformInterface {
                 if (!wantConnected) tearDownEngine()
                 return
             }
+            lastPerAppSignature = perApp.signature
             lastToken = session.accessToken
             connectedAtMs = System.currentTimeMillis()
             probeFailures = 0
             VpnState.running = true
             VpnState.connecting = false
+            VpnState.unverifiablePerAppOnly = store.proxyServerMode || perApp.mode == PER_APP_ONLY
             VpnState.error = ""
             VpnState.country = activeCountry
             VpnState.lastHeartbeatMs = connectedAtMs
@@ -795,6 +837,7 @@ class ZoneBladeVpnService : VpnService(), PlatformInterface {
         VpnState.exitIp = ""
         VpnState.exitCountry = ""
         VpnState.viaWarp = false
+        VpnState.unverifiablePerAppOnly = false
         VpnState.lastHeartbeatMs = 0L
         warpActive = false
         VpnState.error = message
@@ -824,6 +867,7 @@ class ZoneBladeVpnService : VpnService(), PlatformInterface {
         VpnState.exitIp = ""
         VpnState.exitCountry = ""
         VpnState.viaWarp = false
+        VpnState.unverifiablePerAppOnly = false
         VpnState.lastHeartbeatMs = 0L
         warpActive = false
         VpnState.error = finalError
@@ -839,6 +883,7 @@ class ZoneBladeVpnService : VpnService(), PlatformInterface {
         acceptTun = false
         val server = commandServer
         commandServer = null
+        lastPerAppSignature = ""
         try {
             server?.closeService()
         } catch (t: Throwable) {
@@ -868,9 +913,42 @@ class ZoneBladeVpnService : VpnService(), PlatformInterface {
         }
     }
 
-    private fun buildOverrideOptions(): OverrideOptions {
+    private data class PerAppPlan(val mode: String, val packages: List<String>, val signature: String)
+
+    private fun currentPerAppPlan(store: SessionStore): PerAppPlan {
+        val mode = store.perAppMode
+        if (mode == PER_APP_OFF) return PerAppPlan(PER_APP_OFF, emptyList(), PER_APP_OFF)
+        val packages = store.perAppPackages
+            .asSequence()
+            .filter { it.isNotBlank() && it != packageName }
+            .filter { pkg ->
+                try {
+                    packageManager.getApplicationInfo(pkg, 0)
+                    true
+                } catch (t: Throwable) {
+                    false
+                }
+            }
+            .sorted()
+            .toList()
+        // An empty "only" selection would block every other app, so fall back
+        // to a plain, unrestricted VPN until the user picks apps.
+        if (packages.isEmpty()) return PerAppPlan(PER_APP_OFF, emptyList(), PER_APP_OFF)
+        return PerAppPlan(mode, packages, mode + ":" + packages.joinToString(","))
+    }
+
+    private fun buildOverrideOptions(plan: PerAppPlan): OverrideOptions {
         val options = OverrideOptions()
         options.setAutoRedirect(false)
+        // Only set the active list: an empty iterator for the other side
+        // can override/conflict with the real list inside libbox.
+        if (plan.mode == PER_APP_ONLY && plan.packages.isNotEmpty()) {
+            options.setIncludePackage(StringListIterator(plan.packages))
+        }
+        if (plan.mode == PER_APP_EXCLUDE && plan.packages.isNotEmpty()) {
+            options.setExcludePackage(StringListIterator(plan.packages))
+        }
+        Log.i(TAG, "per-app plan mode=${plan.mode} packages=${plan.packages}")
         return options
     }
 
@@ -910,20 +988,26 @@ class ZoneBladeVpnService : VpnService(), PlatformInterface {
                     store.country = activeCountry
                     VpnState.country = activeCountry
                 }
+                val perApp = currentPerAppPlan(store)
+                if (lastPerAppSignature != perApp.signature) {
+                    tearDownEngine()
+                }
                 lastSession = session
                 ensureServer()
                 val warpReg = if (warpActive) {
                     WarpBootstrap.registrationFromJson(store.warpRegistration)
                 } else null
-                val config = buildConfig(session, activeCountry, warpReg)
+                val config = buildConfig(session, activeCountry, warpReg, perApp)
                 touchOp()
                 acceptTun = true
                 commandServer?.startOrReloadService(
                     config.toString(),
-                    buildOverrideOptions(),
+                    buildOverrideOptions(perApp),
                 )
                 touchOp()
+                lastPerAppSignature = perApp.signature
                 lastToken = session.accessToken
+                VpnState.unverifiablePerAppOnly = store.proxyServerMode || perApp.mode == PER_APP_ONLY
                 connectedAtMs = System.currentTimeMillis()
                 VpnState.changed()
                 mainHandler.post {
@@ -1060,7 +1144,7 @@ class ZoneBladeVpnService : VpnService(), PlatformInterface {
         return chosen.hostAddress ?: throw IOException(Loc.t("vpn_unresolved_host", label, host, Loc.t("vpn_dns_error")))
     }
 
-    private fun buildConfig(session: Session, country: String, warpReg: WarpBootstrap.Registration? = null): JSONObject {
+    private fun buildConfig(session: Session, country: String, warpReg: WarpBootstrap.Registration? = null, perApp: PerAppPlan? = null): JSONObject {
         val cc = allowedCountry(session, country)
         val host = VpnFeatures.freeGatewayHost(cc)
         val address = resolveHost(host, Loc.t("vpn_gateway_label"))
@@ -1118,11 +1202,26 @@ class ZoneBladeVpnService : VpnService(), PlatformInterface {
             .put("tag", "tun-in")
             .put("address", JSONArray().put("172.31.255.1/30"))
             .put("auto_route", true)
-            .put("strict_route", true)
+            // strict_route off in per-app modes: with include/exclude_package
+            // it makes libbox add system-wide route/exclude ranges (incl.
+            // IPv6 default) around a TUN that has no IPv6 address, which
+            // can blackhole selected apps. All-apps mode keeps it on.
+            .put("strict_route", perApp == null || perApp.mode == PER_APP_OFF)
             .put("dns_mode", "hijack")
             // 1400: outer TLS/TCP overhead must not fragment/blackhole.
             .put("mtu", 1400)
             .put("stack", "mixed")
+        // Put per-app lists in the tun config itself as well as in
+        // OverrideOptions: some libbox builds ignore the override, which
+        // silently turned selected-apps mode into a no-op.
+        if (perApp != null && perApp.packages.isNotEmpty()) {
+            val pkgs = JSONArray()
+            perApp.packages.forEach { pkgs.put(it) }
+            when (perApp.mode) {
+                PER_APP_ONLY -> tun.put("include_package", pkgs)
+                PER_APP_EXCLUDE -> tun.put("exclude_package", pkgs)
+            }
+        }
         val dns = JSONObject()
             .put(
                 "servers",
@@ -1146,9 +1245,9 @@ class ZoneBladeVpnService : VpnService(), PlatformInterface {
         if (blockIpv6) dns.put("strategy", "ipv4_only")
 
         val rules = JSONArray()
-        // DNS first: queries to any resolver (public UDP/53 cannot ride the
-        // HTTP-proxy outbound) are answered by our DoH server detoured
-        // through the gateway.
+        // DNS first: selected apps' queries to any resolver (public UDP/53
+        // cannot ride the HTTP-proxy outbound) are answered by our DoH
+        // server detoured through the gateway.
         rules.put(JSONObject().put("protocol", "dns").put("action", "hijack-dns"))
         if (blockQuic) {
             rules.put(JSONObject().put("protocol", "quic").put("action", "reject"))
@@ -1170,7 +1269,30 @@ class ZoneBladeVpnService : VpnService(), PlatformInterface {
             bypass.cidrs.forEach { cidrs.put(it) }
             rules.put(JSONObject().put("ip_cidr", cidrs).put("outbound", "direct"))
         }
+        // Private/LAN before package_name: in only-mode the old order
+        // (package -> zb before ip_is_private) forced selected apps' LAN
+        // and router traffic into the gateway, where it always fails.
         rules.put(JSONObject().put("ip_is_private", true).put("outbound", "direct"))
+        // Belt and braces: enforce per-app routing in sing-box too, so the
+        // mode still works if Android's allowed/disallowed list is ignored.
+        if (perApp != null && perApp.packages.isNotEmpty()) {
+            val pkgs = JSONArray()
+            perApp.packages.forEach { pkgs.put(it) }
+            when (perApp.mode) {
+                PER_APP_ONLY -> {
+                    // No catch-all "direct" rule here: only selected apps
+                    // enter the TUN (include_package), and if the owner
+                    // lookup ever fails to match package_name, the old
+                    // catch-all sent the selected apps direct too, so
+                    // NOTHING used the VPN. Route final ("zb") covers
+                    // everything that entered the tunnel.
+                    rules.put(JSONObject().put("package_name", pkgs).put("outbound", "zb"))
+                }
+                PER_APP_EXCLUDE -> {
+                    rules.put(JSONObject().put("package_name", pkgs).put("outbound", "direct"))
+                }
+            }
+        }
         val route = JSONObject()
             .put("auto_detect_interface", true)
             .put("default_domain_resolver", "local")
@@ -1178,7 +1300,17 @@ class ZoneBladeVpnService : VpnService(), PlatformInterface {
             .put("final", "zb")
         val config = JSONObject()
             .put("log", JSONObject().put("level", "warn"))
-            .put("inbounds", JSONArray().put(tun))
+            .put("inbounds", JSONArray().also { inbounds ->
+                    if (store.proxyServerMode) {
+                        val type = when (store.proxyServerType) {
+                            PROXY_HTTP -> "http"
+                            PROXY_SOCKS5 -> "socks"
+                            else -> "mixed"
+                        }
+                        inbounds.put(JSONObject().put("type", type).put("tag", "proxy-in")
+                            .put("listen", "127.0.0.1").put("listen_port", PROXY_SERVER_PORT))
+                    } else inbounds.put(tun)
+                })
             .put("outbounds", outbounds)
             .put("dns", dns)
             .put("route", route)
@@ -1195,12 +1327,14 @@ class ZoneBladeVpnService : VpnService(), PlatformInterface {
             TAG,
             "config summary country=$cc gateway=$host detour=" +
                 (if (hasUpstream) "upstream" else if (warpReg != null) "warp" else "direct") +
-                " strict_route=true dns_mode=hijack dnsFinal=doh/${provider.key}" +
+                " perApp=${perApp?.mode ?: PER_APP_OFF} packages=${perApp?.packages ?: emptyList<String>()}" +
+                " strict_route=${perApp == null || perApp.mode == PER_APP_OFF} dns_mode=hijack dnsFinal=doh/${provider.key}" +
                 " rules=" + (0 until rules.length()).joinToString(",") { i ->
                     val r = rules.optJSONObject(i)
                     when {
                         r == null -> "?"
                         r.has("action") -> r.optString("action")
+                        r.has("package_name") -> "package_name->" + r.optString("outbound")
                         r.has("ip_is_private") -> "private->" + r.optString("outbound")
                         r.has("domain_suffix") -> "bypass-domain->direct"
                         r.has("ip_cidr") -> "bypass-cidr->direct"
@@ -1227,7 +1361,8 @@ class ZoneBladeVpnService : VpnService(), PlatformInterface {
             try {
                 // TCP alone is not enough: filters often accept TCP then
                 // kill TLS by SNI. Handshake with the gateway SNI so the
-                // pre-connect WARP decision is trustworthy.
+                // pre-connect WARP decision (the only escalation signal
+                // available in per-app only-mode) is trustworthy.
                 java.net.Socket().use { socket ->
                     socket.connect(InetSocketAddress(address, 443), 3000)
                     socket.soTimeout = 4000
@@ -1276,6 +1411,12 @@ class ZoneBladeVpnService : VpnService(), PlatformInterface {
      */
     private fun maybeEscalateToWarp(): Boolean {
         if (destroyed || !wantConnected) return true
+        // Only-mode exit checks are unverifiable (own UID bypasses TUN);
+        // never tear a working selected-apps tunnel down to escalate.
+        if (VpnState.unverifiablePerAppOnly) {
+            Log.i(TAG, "skip WARP escalation: per-app only-mode is unverifiable")
+            return true
+        }
         if (warpActive) {
             // WARP chain also failed: rotate endpoint for the next attempt.
             val store = SessionStore(this)
@@ -1307,21 +1448,24 @@ class ZoneBladeVpnService : VpnService(), PlatformInterface {
                 return@submitEngine
             }
             try {
+                val perApp = currentPerAppPlan(store)
                 ensureServer()
-                val config = buildConfig(session, VpnState.country, reg)
+                val config = buildConfig(session, VpnState.country, reg, perApp)
                 touchOp()
                 acceptTun = true
                 commandServer!!.startOrReloadService(
                     config.toString(),
-                    buildOverrideOptions(),
+                    buildOverrideOptions(perApp),
                 )
                 touchOp()
                 if (!isCurrent(gen)) {
                     if (!wantConnected) tearDownEngine()
                     return@submitEngine
                 }
+                lastPerAppSignature = perApp.signature
                 warpActive = true
                 VpnState.viaWarp = true
+                VpnState.unverifiablePerAppOnly = store.proxyServerMode || perApp.mode == PER_APP_ONLY
                 connectedAtMs = System.currentTimeMillis()
                 VpnState.running = true
                 VpnState.connecting = false
@@ -1346,6 +1490,30 @@ class ZoneBladeVpnService : VpnService(), PlatformInterface {
         val seq = ++exitCheckSeq
         VpnState.exitIp = ""
         VpnState.exitCountry = ""
+        val plan = try {
+            currentPerAppPlan(SessionStore(this))
+        } catch (t: Throwable) {
+            null
+        }
+        if (plan?.mode == PER_APP_ONLY) {
+            // ROOT CAUSE of selected-mode breakage: fetchExitIp() runs from
+            // our own UID, which addAllowedApplication excludes from the
+            // TUN. Direct traffic is filtered/fails (or returns the real
+            // IP), so the old code escalated to WARP and reconnect-looped,
+            // tearing the selected-apps tunnel down forever. The exit IP
+            // is unverifiable in this mode: mark it, heartbeat, stay up.
+            // Escalation was already decided pre-connect by the gateway
+            // TCP+TLS probe in connectBody.
+            VpnState.unverifiablePerAppOnly = true
+            VpnState.error = ""
+            VpnState.lastHeartbeatMs = System.currentTimeMillis()
+            probeFailures = 0
+            reconnectAttempt = 0
+            Log.i(TAG, "exit check skipped: per-app only-mode packages=${plan.packages}")
+            VpnState.changed()
+            return
+        }
+        VpnState.unverifiablePerAppOnly = false
         VpnState.changed()
 
         fun attempt(n: Int) {
@@ -1532,7 +1700,60 @@ class ZoneBladeVpnService : VpnService(), PlatformInterface {
                     builder.addRoute(prefix.address(), prefix.prefix())
                 }
             }
-            Log.i(TAG, "openTun routes applied without per-app filtering")
+            // Per-app lists: trust libbox (tun include_package merged with
+            // OverrideOptions), but fall back to the stored plan if libbox
+            // hands back empty lists — some builds drop the override, which
+            // silently turned selected-apps mode into all-apps (or, with a
+            // stale profile, no-apps). Never establish a TUN whose allowed
+            // list does not match the plan.
+            val plan = try {
+                currentPerAppPlan(SessionStore(this))
+            } catch (t: Throwable) {
+                null
+            }
+            val includePkgs = ArrayList<String>()
+            forEachString(options.getIncludePackage()) { includePkgs.add(it) }
+            val excludePkgs = ArrayList<String>()
+            forEachString(options.getExcludePackage()) { excludePkgs.add(it) }
+            var includeSource = "libbox"
+            var excludeSource = "libbox"
+            if (includePkgs.isEmpty() && plan?.mode == PER_APP_ONLY) {
+                includePkgs.addAll(plan.packages)
+                includeSource = "stored-plan-fallback"
+            }
+            if (excludePkgs.isEmpty() && plan?.mode == PER_APP_EXCLUDE) {
+                excludePkgs.addAll(plan.packages)
+                excludeSource = "stored-plan-fallback"
+            }
+            Log.i(TAG, "openTun plan=${plan?.mode} planPackages=${plan?.packages} include_package=$includePkgs ($includeSource) exclude_package=$excludePkgs ($excludeSource)")
+            var allowedApplied = 0
+            for (pkg in includePkgs) {
+                if (pkg != packageName) {
+                    try {
+                        builder.addAllowedApplication(pkg)
+                        allowedApplied++
+                    } catch (e: PackageManager.NameNotFoundException) {
+                        Log.w(TAG, "include package $pkg is not installed")
+                    }
+                }
+            }
+            var disallowedApplied = 0
+            for (pkg in excludePkgs) {
+                if (pkg != packageName) {
+                    try {
+                        builder.addDisallowedApplication(pkg)
+                        disallowedApplied++
+                    } catch (e: PackageManager.NameNotFoundException) {
+                        Log.w(TAG, "exclude package $pkg is not installed")
+                    }
+                }
+            }
+            Log.i(TAG, "openTun applied allowed=$allowedApplied disallowed=$disallowedApplied")
+            if (plan?.mode == PER_APP_ONLY && allowedApplied == 0) {
+                throw IllegalStateException(
+                    "per-app only-mode but no selected app could be allowed into the VPN",
+                )
+            }
         }
 
         val pfd = builder.establish()

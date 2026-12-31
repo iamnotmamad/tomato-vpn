@@ -17,6 +17,14 @@ import java.util.concurrent.Executors
 
 private const val TAG = "TomatoVPN"
 
+const val PER_APP_OFF = "off"
+const val PER_APP_ONLY = "only"
+const val PER_APP_EXCLUDE = "exclude"
+const val PROXY_HTTP = "http"
+const val PROXY_SOCKS5 = "socks5"
+const val PROXY_MIXED = "mixed"
+const val PROXY_SERVER_PORT = 2080
+
 class ApiException(val status: Int, message: String) : Exception(message)
 
 data class Session(
@@ -193,6 +201,39 @@ class SessionStore(context: Context) {
             prefs.edit().putString("bypassList", value).apply()
         }
 
+    /** Per-app VPN mode: "off" (all apps), "only" (selected apps use VPN) or "exclude" (selected apps bypass VPN). */
+    var perAppMode: String
+        get() {
+            val saved = prefs.getString("perAppMode", PER_APP_OFF) ?: PER_APP_OFF
+            return if (saved == PER_APP_ONLY || saved == PER_APP_EXCLUDE) saved else PER_APP_OFF
+        }
+        set(value) {
+            val mode = if (value == PER_APP_ONLY || value == PER_APP_EXCLUDE) value else PER_APP_OFF
+            prefs.edit().putString("perAppMode", mode).apply()
+        }
+
+    /** Package names selected for per-app VPN include/exclude rules. */
+    var perAppPackages: Set<String>
+        get() {
+            val saved = prefs.getStringSet("perAppPackages", emptySet()) ?: emptySet()
+            return saved.filterTo(LinkedHashSet()) { it.isNotBlank() }
+        }
+        set(value) {
+            val clean = value.filterTo(HashSet()) { it.isNotBlank() }
+            prefs.edit().putStringSet("perAppPackages", clean).apply()
+        }
+
+    var showPremiumCountries: Boolean
+        get() = prefs.getBoolean("showPremiumCountries", false)
+        set(value) { prefs.edit().putBoolean("showPremiumCountries", value).apply() }
+
+    var proxyServerMode: Boolean
+        get() = prefs.getBoolean("proxyServerMode", false)
+        set(value) { prefs.edit().putBoolean("proxyServerMode", value).apply() }
+    var proxyServerType: String
+        get() = prefs.getString("proxyServerType", PROXY_MIXED) ?: PROXY_MIXED
+        set(value) { prefs.edit().putString("proxyServerType", value).apply() }
+
     var autoCountry: Boolean
         get() = prefs.getBoolean("autoCountry", false)
         set(value) { prefs.edit().putBoolean("autoCountry", value).apply() }
@@ -229,125 +270,6 @@ class SessionStore(context: Context) {
         set(value) {
             prefs.edit().putBoolean("guideSeen", value).apply()
         }
-
-    // Interface-level options for the Tomato settings screens. These are kept
-    // in shared preferences without altering the existing VPN engine behaviour.
-    var pingOnOpen: Boolean
-        get() = prefs.getBoolean("pingOnOpen", true)
-        set(value) { prefs.edit().putBoolean("pingOnOpen", value).apply() }
-
-    var localBypass: Boolean
-        get() = prefs.getBoolean("localBypass", true)
-        set(value) { prefs.edit().putBoolean("localBypass", value).apply() }
-
-    var encryptedDns: Boolean
-        get() = prefs.getBoolean("encryptedDns", true)
-        set(value) { prefs.edit().putBoolean("encryptedDns", value).apply() }
-
-    var customDns: String
-        get() = prefs.getString("customDns", "") ?: ""
-        set(value) { prefs.edit().putString("customDns", value.trim()).apply() }
-
-    var warpEnabled: Boolean
-        get() = prefs.getBoolean("warpEnabled", false)
-        set(value) { prefs.edit().putBoolean("warpEnabled", value).apply() }
-
-    var warpAuto: Boolean
-        get() = prefs.getBoolean("warpAuto", false)
-        set(value) { prefs.edit().putBoolean("warpAuto", value).apply() }
-
-    var warpCaptcha: Boolean
-        get() = prefs.getBoolean("warpCaptcha", false)
-        set(value) { prefs.edit().putBoolean("warpCaptcha", value).apply() }
-
-    var relayEnabled: Boolean
-        get() = prefs.getBoolean("relayEnabled", false)
-        set(value) { prefs.edit().putBoolean("relayEnabled", value).apply() }
-
-    var relayAddress: String
-        get() = prefs.getString("relayAddress", "") ?: ""
-        set(value) { prefs.edit().putString("relayAddress", value.trim()).apply() }
-
-    var relayPort: String
-        get() = prefs.getString("relayPort", "443") ?: "443"
-        set(value) { prefs.edit().putString("relayPort", value.trim()).apply() }
-
-    var fragmentEnabled: Boolean
-        get() = prefs.getBoolean("fragmentEnabled", false)
-        set(value) { prefs.edit().putBoolean("fragmentEnabled", value).apply() }
-
-    var fragmentSize: String
-        get() = prefs.getString("fragmentSize", "40") ?: "40"
-        set(value) { prefs.edit().putString("fragmentSize", value.trim()).apply() }
-
-    var fragmentInterval: String
-        get() = prefs.getString("fragmentInterval", "20") ?: "20"
-        set(value) { prefs.edit().putString("fragmentInterval", value.trim()).apply() }
-
-    var upstreamEnabled: Boolean
-        get() = prefs.getBoolean("upstreamEnabled", false)
-        set(value) { prefs.edit().putBoolean("upstreamEnabled", value).apply() }
-
-    var autoReconnect: Boolean
-        get() = prefs.getBoolean("autoReconnect", true)
-        set(value) { prefs.edit().putBoolean("autoReconnect", value).apply() }
-
-    var killSwitch: Boolean
-        get() = prefs.getBoolean("killSwitch", false)
-        set(value) { prefs.edit().putBoolean("killSwitch", value).apply() }
-
-    var wireGuardOnly: Boolean
-        get() = prefs.getBoolean("wireGuardOnly", false)
-        set(value) { prefs.edit().putBoolean("wireGuardOnly", value).apply() }
-
-    var disableMobile: Boolean
-        get() = prefs.getBoolean("disableMobile", false)
-        set(value) { prefs.edit().putBoolean("disableMobile", value).apply() }
-
-    var notifications: Boolean
-        get() = prefs.getBoolean("notifications", true)
-        set(value) { prefs.edit().putBoolean("notifications", value).apply() }
-
-    var locationChosen: Boolean
-        get() = prefs.getBoolean("locationChosen", false)
-        set(value) { prefs.edit().putBoolean("locationChosen", value).apply() }
-
-    var upstreamType: String
-        get() = prefs.getString("upstreamType", "socks5") ?: "socks5"
-        set(value) { prefs.edit().putString("upstreamType", value.trim()).apply() }
-
-    fun resetInterfaceSettings() {
-        prefs.edit()
-            .putString("upstreamProxy", "")
-            .putString("dnsProvider", "cloudflare")
-            .putBoolean("blockQuic", false)
-            .putBoolean("blockIpv6", false)
-            .putString("bypassList", "")
-            .putBoolean("autoCountry", false)
-            .putBoolean("autoConnect", false)
-            .putBoolean("pingOnOpen", true)
-            .putBoolean("localBypass", true)
-            .putBoolean("encryptedDns", true)
-            .putString("customDns", "")
-            .putBoolean("warpEnabled", false)
-            .putBoolean("warpAuto", false)
-            .putBoolean("warpCaptcha", false)
-            .putBoolean("relayEnabled", false)
-            .putString("relayAddress", "")
-            .putString("relayPort", "443")
-            .putBoolean("fragmentEnabled", false)
-            .putString("fragmentSize", "40")
-            .putString("fragmentInterval", "20")
-            .putBoolean("upstreamEnabled", false)
-            .putString("upstreamType", "socks5")
-            .putBoolean("autoReconnect", true)
-            .putBoolean("killSwitch", false)
-            .putBoolean("wireGuardOnly", false)
-            .putBoolean("disableMobile", false)
-            .putBoolean("notifications", true)
-            .putBoolean("locationChosen", false)
-            .apply()
-    }
 }
 
 object ApiClient {
