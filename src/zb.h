@@ -124,12 +124,12 @@ QStringList dnsProviders();
 // lookups also reject private/loopback addresses. IPv4 is preferred.
 QString usableResolvedAddress(const QStringList &addresses, bool allowPrivate);
 
-// Generates the sing-box config for "proxy" (separate HTTP and SOCKS5
-// loopback inbounds) or "tun" (system-wide VPN). `apiPort` is the Clash API
+// Generates the sing-box config for "proxy" (one loopback inbound: "http",
+// "socks5" or "mixed") or "tun" (system-wide VPN). `apiPort` is the Clash API
 // used to reload credentials.
 QJsonObject buildSingBoxConfig(const QString &mode, const Session &session, const QString &country,
-                               int httpPort, int socksPort, int apiPort, const QString &apiSecret,
-                               const VpnOptions &options = VpnOptions());
+                               int proxyPort, const QString &proxyInbound, int apiPort,
+                               const QString &apiSecret, const VpnOptions &options = VpnOptions());
 
 QString countryName(const QString &code);
 QString countryFlag(const QString &code);

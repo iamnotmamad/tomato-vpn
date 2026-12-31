@@ -66,15 +66,11 @@ ApplicationWindow {
     // -----------------------------------------------------------------------
     // Screen state
 
-    property string page: "home" // home | settings | servers | app-picker | error
+    property string page: "home" // home | settings | servers | error
     property string settingsSubpage: ""
     property string serversReturn: "home"
     property bool proxyCopied: false
     property string serverNotice: ""
-    property string appPickerMode: "only"
-    property string appPickerReturnPage: "home"
-    property string appPickerReturnSubpage: ""
-    property var appSelection: []
     property string resetNotice: ""
 
     onPageChanged: pageTransition.restart()
@@ -107,12 +103,12 @@ ApplicationWindow {
     readonly property color stateColor: stateKey === "connected" ? accentGreen
                                       : stateKey === "problem" ? dangerColor
                                       : stateKey === "connecting" ? accentColor : softColor
-    readonly property string httpProxyAddress: backend.connected && backend.localProxyAddress.length > 0
-                                              ? backend.localProxyAddress
-                                              : "127.0.0.1:" + backend.configuredProxyPort
-    readonly property string socksProxyAddress: backend.connected && backend.localSocksAddress.length > 0
-                                                ? backend.localSocksAddress
-                                                : "127.0.0.1:" + backend.configuredSocksPort
+    readonly property string localProxyEndpoint: backend.connected && backend.localProxyAddress.length > 0
+                                               ? backend.localProxyAddress
+                                               : "127.0.0.1:" + backend.configuredProxyPort
+    readonly property string proxyInboundLabel: backend.proxyInbound === "http" ? qsTr("HTTP")
+                                              : backend.proxyInbound === "socks5" ? qsTr("SOCKS5")
+                                              : qsTr("Mixed (HTTP + SOCKS5)")
     readonly property int availableCountryCount: {
         var all = backend.countries
         var n = 0
@@ -170,20 +166,6 @@ ApplicationWindow {
                     || String(c.code || "").toLowerCase().indexOf(query) >= 0
                     || String(c.city || "").toLowerCase().indexOf(query) >= 0) {
                 out.push(c)
-            }
-        }
-        return out
-    }
-    readonly property var filteredApps: {
-        var query = appSearch.text.trim().toLowerCase()
-        var all = backend.installedApps
-        var out = []
-        for (var i = 0; i < all.length; ++i) {
-            var app = all[i]
-            if (query.length === 0
-                    || String(app.name || "").toLowerCase().indexOf(query) >= 0
-                    || String(app.id || "").toLowerCase().indexOf(query) >= 0) {
-                out.push(app)
             }
         }
         return out
@@ -800,58 +782,6 @@ ApplicationWindow {
         win.page = "error"
     }
 
-    function openAppPicker(mode, returnPage, returnSubpage) {
-        win.appPickerMode = mode && mode.length > 0 ? mode : "only"
-        win.appPickerReturnPage = returnPage && returnPage.length > 0
-                                  ? returnPage : (win.page === "settings" ? "settings" : "home")
-        win.appPickerReturnSubpage = returnSubpage !== undefined ? returnSubpage
-                                     : (win.page === "settings" ? win.settingsSubpage : "")
-        win.appSelection = backend.perAppPackages.slice()
-        appSearch.text = ""
-        win.page = "app-picker"
-        backend.refreshInstalledApps()
-    }
-
-    function closeAppPicker(confirm) {
-        if (confirm) {
-            const packages = win.appSelection.slice()
-            backend.setPerAppPackages(packages)
-            if (win.appPickerMode === "only" || win.appPickerMode === "exclude")
-                backend.setPerAppMode(packages.length > 0 ? win.appPickerMode : "off")
-        }
-        win.page = win.appPickerReturnPage
-        if (win.page === "settings")
-            win.settingsSubpage = win.appPickerReturnSubpage
-    }
-
-    function appSelected(id) {
-        return win.appSelection.indexOf(id) >= 0
-    }
-
-    function toggleApp(id) {
-        var next = win.appSelection.slice()
-        var index = next.indexOf(id)
-        if (index >= 0)
-            next.splice(index, 1)
-        else
-            next.push(id)
-        win.appSelection = next
-    }
-
-    function appInitial(name) {
-        var text = String(name || "?").trim()
-        return text.length > 0 ? text.charAt(0).toUpperCase() : "?"
-    }
-
-    function appColor(id) {
-        const colors = ["#4096DC", "#D65482", "#34BE78", "#F0B43C", "#E63C3C", "#3CC86E", "#5A78DC", "#C84646"]
-        var hash = 0
-        var text = String(id || "")
-        for (var i = 0; i < text.length; ++i)
-            hash = (hash * 31 + text.charCodeAt(i)) % 1000003
-        return colors[Math.abs(hash) % colors.length]
-    }
-
     function matches(query, haystack) {
         if (!query || query.trim().length === 0)
             return true
@@ -947,19 +877,15 @@ ApplicationWindow {
     }
 
     function routingSummary() {
-        if (backend.perAppMode === "only")
-            return qsTr("%1 apps").arg(backend.perAppPackages.length)
-        if (backend.perAppMode === "exclude")
-            return qsTr("%1 bypassed").arg(backend.perAppPackages.length)
         return qsTr("All traffic")
     }
 
     function connectionMethodLabel() {
         if (backend.connectionMethod === "tun")
-            return qsTr("System tunnel")
+            return qsTr("Tunnel")
         if (backend.connectionMethod === "system-proxy")
-            return qsTr("System proxy")
-        return qsTr("Proxy server")
+            return qsTr("System Proxy")
+        return qsTr("Proxy Server")
     }
 
     function dnsPrimary(provider) {
@@ -1038,7 +964,6 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+1"; enabled: win.automationMode; onActivated: win.goTab("home") }
     Shortcut { sequence: "Ctrl+2"; enabled: win.automationMode; onActivated: win.goTab("settings") }
     Shortcut { sequence: "Ctrl+3"; enabled: win.automationMode; onActivated: win.openServers("home") }
-    Shortcut { sequence: "Ctrl+4"; enabled: win.automationMode; onActivated: win.openAppPicker("only", "home", "") }
     Shortcut { sequence: "Ctrl+5"; enabled: win.automationMode; onActivated: win.openErrorPage() }
     Shortcut { sequence: "Ctrl+6"; enabled: win.automationMode; onActivated: win.openServers("home") }
     Shortcut { sequence: "Ctrl+Shift+1"; enabled: win.automationMode; onActivated: win.openSettingsSubpage("general") }
@@ -1052,7 +977,6 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+Shift+H"; enabled: win.automationMode; onActivated: win.openHumanCheck() }
     Shortcut { sequence: "Ctrl+Shift+L"; enabled: win.automationMode; onActivated: logDialog.open() }
     Shortcut { sequence: "Ctrl+Shift+V"; enabled: win.automationMode; onActivated: loginDialog.open() }
-    Shortcut { sequence: "Ctrl+Shift+E"; enabled: win.automationMode; onActivated: win.openSettingsSubpage("routing") }
 
     Timer {
         id: copyResetTimer
@@ -1458,14 +1382,14 @@ ApplicationWindow {
                                     spacing: 4
                                     Repeater {
                                         model: [
-                                            { key: "off", label: qsTr("All apps"), icon: "globe" },
-                                            { key: "only", label: qsTr("Selected apps"), icon: "split" },
-                                            { key: "exclude", label: qsTr("Proxy"), icon: "tunnel" }
+                                            { key: "system-proxy", label: qsTr("System Proxy"), icon: "monitor" },
+                                            { key: "proxy", label: qsTr("Proxy Server"), icon: "server" },
+                                            { key: "tun", label: qsTr("Tunnel"), icon: "tunnel" }
                                         ]
                                         delegate: Button {
                                             id: segmentButton
                                             required property var modelData
-                                            readonly property bool active: backend.perAppMode === modelData.key
+                                            readonly property bool active: backend.connectionMethod === modelData.key
                                             objectName: "segment_" + modelData.key
                                             Layout.fillWidth: true
                                             Layout.fillHeight: true
@@ -1500,12 +1424,7 @@ ApplicationWindow {
                                                     }
                                                 }
                                             }
-                                            onClicked: {
-                                                if (modelData.key === "off")
-                                                    backend.setPerAppMode("off")
-                                                else
-                                                    win.openAppPicker(modelData.key, win.page, win.settingsSubpage)
-                                            }
+                                            onClicked: backend.setConnectionMethod(modelData.key)
                                         }
                                     }
                                 }
@@ -1519,15 +1438,17 @@ ApplicationWindow {
                                     anchors.centerIn: parent
                                     spacing: 7
                                     ZbIcon {
-                                        iconName: backend.perAppMode === "off" ? "shield-check" : "split"
+                                        iconName: backend.connectionMethod === "tun" ? "tunnel"
+                                                 : backend.connectionMethod === "system-proxy" ? "monitor" : "server"
                                         px: 16
                                         color: win.mutedColor
                                         anchors.verticalCenter: parent.verticalCenter
                                     }
                                     Label {
-                                        text: backend.perAppMode === "only" ? qsTr("Only selected apps use the VPN.")
-                                              : backend.perAppMode === "exclude" ? qsTr("Selected apps bypass the VPN tunnel.")
-                                              : qsTr("All app traffic goes through the VPN.")
+                                        objectName: "heroModeHint"
+                                        text: backend.connectionMethod === "tun" ? qsTr("All app traffic goes through the VPN tunnel.")
+                                              : backend.connectionMethod === "system-proxy" ? qsTr("This computer uses the system proxy.")
+                                              : qsTr("Use the local proxy server at %1.").arg(win.localProxyEndpoint)
                                         font.pixelSize: 13
                                         color: win.mutedColor
                                         anchors.verticalCenter: parent.verticalCenter
@@ -2927,11 +2848,11 @@ ApplicationWindow {
                         spacing: 8
                         Repeater {
                             model: [
-                                { key: "proxy", objectName: "proxyModeButton", label: qsTr("Proxy server"), icon: "server",
-                                  sub: qsTr("Local HTTP and SOCKS5 proxies for apps you configure.") },
-                                { key: "system-proxy", objectName: "systemProxyModeButton", label: qsTr("System proxy"), icon: "monitor",
-                                  sub: qsTr("Also points this computer's proxy settings at the local proxies.") },
-                                { key: "tun", objectName: "tunModeButton", label: qsTr("System tunnel"), icon: "tunnel",
+                                { key: "system-proxy", objectName: "systemProxyModeButton", label: qsTr("System Proxy"), icon: "monitor",
+                                  sub: qsTr("Points this computer's proxy settings at the local proxy server.") },
+                                { key: "proxy", objectName: "proxyModeButton", label: qsTr("Proxy Server"), icon: "server",
+                                  sub: qsTr("Use the local proxy server in apps you configure.") },
+                                { key: "tun", objectName: "tunModeButton", label: qsTr("Tunnel"), icon: "tunnel",
                                   sub: qsTr("Routes all traffic through a TUN device and asks for administrator rights.") }
                             ]
                             delegate: Button {
@@ -3031,10 +2952,40 @@ ApplicationWindow {
                             anchors.fill: parent
                             anchors.margins: 16
                             spacing: 12
+                            Label { text: qsTr("Proxy inbound"); font.pixelSize: 13; color: win.mutedColor }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 6
+                                Repeater {
+                                    model: [
+                                        { key: "http", label: qsTr("HTTP") },
+                                        { key: "socks5", label: qsTr("SOCKS5") },
+                                        { key: "mixed", label: qsTr("Mixed") }
+                                    ]
+                                    delegate: ChoiceButton {
+                                        required property var modelData
+                                        objectName: "inbound_" + modelData.key
+                                        Layout.fillWidth: true
+                                        implicitHeight: 44
+                                        text: modelData.label
+                                        highlighted: backend.proxyInbound === modelData.key
+                                        onClicked: backend.setProxyInbound(modelData.key)
+                                    }
+                                }
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                text: qsTr("One local listener: HTTP, SOCKS5, or Mixed (HTTP + SOCKS5).")
+                                font.pixelSize: 12
+                                color: win.mutedColor
+                                wrapMode: Text.Wrap
+                                lineHeight: 1.4
+                                horizontalAlignment: Text.AlignLeft
+                            }
                             RowLayout {
                                 Layout.fillWidth: true
                                 spacing: 10
-                                Label { text: qsTr("HTTP port"); font.pixelSize: 13; color: win.mutedColor }
+                                Label { text: qsTr("Port"); font.pixelSize: 13; color: win.mutedColor }
                                 Field {
                                     id: portField
                                     objectName: "portField"
@@ -3048,23 +2999,35 @@ ApplicationWindow {
                             }
                             RowLayout {
                                 Layout.fillWidth: true
-                                spacing: 10
-                                Label { text: qsTr("SOCKS5 port"); font.pixelSize: 13; color: win.mutedColor }
-                                Field {
-                                    id: socksPortField
-                                    objectName: "socksPortField"
+                                spacing: 8
+                                ColumnLayout {
                                     Layout.fillWidth: true
-                                    implicitHeight: 44
-                                    text: backend.configuredSocksPort
-                                    validator: IntValidator { bottom: 1024; top: 65535 }
-                                    inputMethodHints: Qt.ImhDigitsOnly
-                                    onEditingFinished: backend.setConfiguredSocksPort(parseInt(text))
+                                    spacing: 1
+                                    Label { text: qsTr("Local address"); font.pixelSize: 12; color: win.mutedColor }
+                                    Label {
+                                        objectName: "connectionProxyAddress"
+                                        text: win.localProxyEndpoint
+                                        font.pixelSize: 14
+                                        font.weight: Font.Bold
+                                        color: win.textColor
+                                    }
+                                }
+                                SoftButton {
+                                    objectName: "copyConnectionProxyButton"
+                                    implicitHeight: 34
+                                    iconName: win.proxyCopied ? "check" : "copy"
+                                    text: win.proxyCopied ? qsTr("Copied") : qsTr("Copy")
+                                    onClicked: {
+                                        backend.copyText(win.localProxyEndpoint)
+                                        win.proxyCopied = true
+                                        copyResetTimer.restart()
+                                    }
                                 }
                             }
                             Label {
-                                visible: backend.connected && backend.localProxyAddress.length > 0 && backend.localSocksAddress.length > 0
+                                visible: backend.connected && backend.localProxyAddress.length > 0
                                 Layout.fillWidth: true
-                                text: qsTr("Listening on HTTP %1 and SOCKS5 %2").arg(backend.localProxyAddress).arg(backend.localSocksAddress)
+                                text: qsTr("Listening on %1 (%2)").arg(backend.localProxyAddress).arg(win.proxyInboundLabel)
                                 font.pixelSize: 12
                                 color: win.mutedColor
                                 wrapMode: Text.Wrap
@@ -3076,7 +3039,7 @@ ApplicationWindow {
                     Label {
                         visible: backend.connectionMethod === "system-proxy"
                         Layout.fillWidth: true
-                        text: qsTr("Works with GNOME-compatible desktops, Linux desktop sessions, macOS network services and Windows. Restart open apps after toggling it. On desktops without a system proxy setting, use System tunnel or point apps at the local address.")
+                        text: qsTr("Works with GNOME-compatible desktops, Linux desktop sessions, macOS network services and Windows. Restart open apps after toggling it. On desktops without a system proxy setting, use Tunnel or point apps at the local address.")
                         wrapMode: Text.Wrap
                         lineHeight: 1.4
                         horizontalAlignment: Text.AlignLeft
@@ -3159,7 +3122,7 @@ ApplicationWindow {
                             SwitchRow {
                                 width: parent.width
                                 iconName: "shield"
-                                label: qsTr("Strict route in System tunnel")
+                                label: qsTr("Strict route in Tunnel")
                                 switchObjectName: "strictRouteSwitch"
                                 checked: backend.tunStrictRoute
                                 onToggleRequested: function(value) { backend.setTunStrictRoute(value) }
@@ -3182,7 +3145,7 @@ ApplicationWindow {
                             }
                             Label {
                                 Layout.fillWidth: true
-                                text: qsTr("Tunnel options are written to the generated sing-box config and apply while System tunnel is connected.")
+                                text: qsTr("Tunnel options are written to the generated sing-box config and apply while Tunnel is connected.")
                                 wrapMode: Text.Wrap
                                 lineHeight: 1.4
                                 horizontalAlignment: Text.AlignLeft
@@ -3290,124 +3253,13 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         Layout.preferredHeight: 72
                         title: qsTr("Routing")
-                        subtitle: qsTr("Choose which apps use the VPN")
+                        subtitle: qsTr("Bypass domains and IP ranges")
                         iconName: "split"
                         backObjectName: "routingBackButton"
                         onBackClicked: win.closeSettingsSubpage()
                     }
 
-                    SectionTitle { Layout.fillWidth: true; label: qsTr("Routing mode"); iconName: "split" }
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        spacing: 8
-                        Repeater {
-                            model: [
-                                { key: "off", icon: "globe", label: qsTr("All apps"), sub: qsTr("All app traffic goes through the VPN.") },
-                                { key: "only", icon: "split", label: qsTr("Selected apps"), sub: qsTr("Only selected apps use the VPN.") },
-                                { key: "exclude", icon: "tunnel", label: qsTr("Proxy"), sub: qsTr("Selected apps bypass the VPN tunnel.") }
-                            ]
-                            delegate: Button {
-                                id: routingModeCard
-                                required property var modelData
-                                readonly property bool active: backend.perAppMode === modelData.key
-                                objectName: "routingMode_" + modelData.key
-                                Layout.fillWidth: true
-                                implicitHeight: 62
-                                padding: 0
-                                focusPolicy: Qt.NoFocus
-                                onClicked: {
-                                    if (modelData.key === "off") {
-                                        backend.setPerAppMode("off")
-                                    } else if (backend.perAppPackages.length > 0) {
-                                        backend.setPerAppMode(modelData.key)
-                                    } else {
-                                        win.openAppPicker(modelData.key, "settings", "routing")
-                                    }
-                                }
-                                background: Rectangle {
-                                    radius: 16
-                                    color: routingModeCard.active ? win.activeColor : win.panelColor
-                                    border.width: 1
-                                    border.color: routingModeCard.active ? win.borderStrong : win.borderColor
-                                }
-                                contentItem: RowLayout {
-                                    anchors.leftMargin: 12
-                                    anchors.rightMargin: 14
-                                    spacing: 10
-                                    Rectangle {
-                                        width: 38
-                                        height: 38
-                                        radius: 11
-                                        color: win.panelAlt
-                                        ZbIcon { anchors.centerIn: parent; iconName: routingModeCard.modelData.icon; px: 20; color: win.softColor }
-                                    }
-                                    ColumnLayout {
-                                        Layout.fillWidth: true
-                                        Layout.minimumWidth: 0
-                                        spacing: 0
-                                        Label { text: routingModeCard.modelData.label; font.pixelSize: 16; font.weight: Font.Bold; color: win.textColor }
-                                        Label { Layout.fillWidth: true; text: routingModeCard.modelData.sub; font.pixelSize: 12; color: win.mutedColor; elide: Text.ElideRight }
-                                    }
-                                    Rectangle {
-                                        width: 24
-                                        height: 24
-                                        radius: 12
-                                        color: "transparent"
-                                        border.width: 2
-                                        border.color: routingModeCard.active ? win.accentColor : win.faintColor
-                                        Rectangle {
-                                            visible: routingModeCard.active
-                                            anchors.centerIn: parent
-                                            width: 11
-                                            height: 11
-                                            radius: 6
-                                            color: win.accentColor
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    Rectangle {
-                        Layout.fillWidth: true
-                        implicitHeight: 58
-                        radius: 16
-                        color: win.panelColor
-                        border.width: 1
-                        border.color: win.borderColor
-                        RowLayout {
-                            anchors.fill: parent
-                            anchors.leftMargin: 14
-                            anchors.rightMargin: 10
-                            spacing: 10
-                            ColumnLayout {
-                                Layout.fillWidth: true
-                                spacing: 0
-                                Label {
-                                    text: backend.perAppMode === "off" ? qsTr("All apps") : qsTr("Selected apps")
-                                    font.pixelSize: 15
-                                    font.weight: Font.Bold
-                                    color: win.textColor
-                                }
-                                Label {
-                                    objectName: "selectedAppsCount"
-                                    text: qsTr("%1 apps selected").arg(backend.perAppPackages.length)
-                                    font.pixelSize: 12
-                                    color: win.mutedColor
-                                }
-                            }
-                            SoftButton {
-                                objectName: "chooseAppsButton"
-                                implicitHeight: 38
-                                iconName: "split"
-                                text: qsTr("Choose apps")
-                                onClicked: win.openAppPicker(backend.perAppMode === "exclude" ? "exclude" : "only", "settings", "routing")
-                            }
-                        }
-                    }
-
-                    SectionTitle { Layout.fillWidth: true; label: qsTr("Split tunneling bypass list"); iconName: "shield" }
+                    SectionTitle { Layout.fillWidth: true; label: qsTr("Bypass list"); iconName: "shield" }
                     Rectangle {
                         Layout.fillWidth: true
                         implicitHeight: bypassColumn.implicitHeight + 28
@@ -3591,7 +3443,7 @@ ApplicationWindow {
                     }
                     Label {
                         Layout.fillWidth: true
-                        text: qsTr("Used in System tunnel mode to resolve names through the VPN.")
+                        text: qsTr("Used in Tunnel mode to resolve names through the VPN.")
                         wrapMode: Text.Wrap
                         lineHeight: 1.4
                         horizontalAlignment: Text.AlignLeft
@@ -3965,8 +3817,8 @@ ApplicationWindow {
                                 ColumnLayout {
                                     Layout.fillWidth: true
                                     spacing: 1
-                                    Label { text: qsTr("HTTP proxy"); font.pixelSize: 12; color: win.mutedColor }
-                                    Label { objectName: "proxyAddressLabel"; text: win.httpProxyAddress; font.pixelSize: 14; font.weight: Font.Bold; color: win.textColor }
+                                    Label { text: qsTr("Local proxy (%1)").arg(win.proxyInboundLabel); font.pixelSize: 12; color: win.mutedColor }
+                                    Label { objectName: "proxyAddressLabel"; text: win.localProxyEndpoint; font.pixelSize: 14; font.weight: Font.Bold; color: win.textColor; textFormat: Text.PlainText }
                                 }
                                 SoftButton {
                                     objectName: "copyProxyButton"
@@ -3974,27 +3826,10 @@ ApplicationWindow {
                                     iconName: win.proxyCopied ? "check" : "copy"
                                     text: win.proxyCopied ? qsTr("Copied") : qsTr("Copy")
                                     onClicked: {
-                                        backend.copyText(win.httpProxyAddress)
+                                        backend.copyText(win.localProxyEndpoint)
                                         win.proxyCopied = true
                                         copyResetTimer.restart()
                                     }
-                                }
-                            }
-                            Rectangle { Layout.fillWidth: true; height: 1; color: win.borderColor }
-                            RowLayout {
-                                Layout.fillWidth: true
-                                spacing: 8
-                                ColumnLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 1
-                                    Label { text: qsTr("SOCKS5 proxy"); font.pixelSize: 12; color: win.mutedColor }
-                                    Label { objectName: "socksAddressLabel"; text: win.socksProxyAddress; font.pixelSize: 14; font.weight: Font.Bold; color: win.textColor }
-                                }
-                                SoftButton {
-                                    implicitHeight: 34
-                                    iconName: "copy"
-                                    text: qsTr("Copy")
-                                    onClicked: backend.copyText(win.socksProxyAddress)
                                 }
                             }
                         }
@@ -4167,340 +4002,6 @@ ApplicationWindow {
             }
         }
 
-        // ===================================================================
-        // APP PICKER
-        // ===================================================================
-        Item {
-            id: appPickerPage
-            objectName: "appPicker"
-            anchors.fill: parent
-            visible: win.page === "app-picker"
-
-            Flickable {
-                id: appsFlick
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.top: parent.top
-                anchors.bottom: appPickerConfirmButton.top
-                anchors.bottomMargin: 8
-                contentWidth: width
-                contentHeight: appsColumn.implicitHeight + 48
-                clip: true
-                boundsBehavior: Flickable.StopAtBounds
-                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
-
-                ColumnLayout {
-                    id: appsColumn
-                    x: 24
-                    y: 24
-                    width: appsFlick.width - 48
-                    spacing: 10
-
-                    BackHeader {
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: 72
-                        title: qsTr("Selected apps")
-                        subtitle: win.appPickerMode === "exclude"
-                                  ? qsTr("Selected apps bypass the VPN tunnel.")
-                                  : qsTr("Only these apps use the VPN.")
-                        iconName: "split"
-                        backObjectName: "appPickerBackButton"
-                        onBackClicked: win.closeAppPicker(false)
-                    }
-
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 8
-                        Rectangle {
-                            implicitWidth: selectedCountRow.implicitWidth + 22
-                            height: 28
-                            radius: 14
-                            color: win.panelColor
-                            border.width: 1
-                            border.color: win.borderColor
-                            RowLayout {
-                                id: selectedCountRow
-                                anchors.centerIn: parent
-                                spacing: 5
-                                ZbIcon { iconName: "check"; px: 13; color: win.softColor }
-                                Label {
-                                    objectName: "appSelectedCount"
-                                    text: qsTr("%1 apps selected").arg(win.appSelection.length)
-                                    font.pixelSize: 12
-                                    font.weight: Font.Bold
-                                    color: win.softColor
-                                }
-                            }
-                        }
-                        Rectangle {
-                            visible: backend.appsLoading
-                            implicitWidth: loadingRow.implicitWidth + 22
-                            height: 28
-                            radius: 14
-                            color: win.panelColor
-                            border.width: 1
-                            border.color: win.borderColor
-                            RowLayout {
-                                id: loadingRow
-                                anchors.centerIn: parent
-                                spacing: 5
-                                ZbIcon { iconName: "clock"; px: 13; color: win.accentGreen }
-                                Label { text: qsTr("Updating list…"); font.pixelSize: 12; color: win.accentGreen }
-                            }
-                        }
-                        Item { Layout.fillWidth: true }
-                    }
-
-                    Rectangle {
-                        Layout.fillWidth: true
-                        height: 52
-                        radius: 15
-                        color: win.panelColor
-                        border.width: 1
-                        border.color: appSearch.activeFocus ? win.accentBlue : win.borderColor
-                        ZbIcon {
-                            anchors.left: parent.left
-                            anchors.leftMargin: 14
-                            anchors.verticalCenter: parent.verticalCenter
-                            iconName: "search"
-                            px: 19
-                            color: appSearch.text.length > 0 ? win.softColor : win.mutedColor
-                        }
-                        TextField {
-                            id: appSearch
-                            objectName: "appSearch"
-                            anchors.left: parent.left
-                            anchors.right: clearAppSearch.left
-                            anchors.top: parent.top
-                            anchors.bottom: parent.bottom
-                            anchors.leftMargin: 42
-                            anchors.rightMargin: 4
-                            placeholderText: qsTr("Search apps")
-                            font.pixelSize: 15
-                            color: win.textColor
-                            placeholderTextColor: win.faintColor
-                            background: Item {}
-                            selectByMouse: true
-                        }
-                        IconButton {
-                            id: clearAppSearch
-                            visible: appSearch.text.length > 0
-                            anchors.right: parent.right
-                            anchors.rightMargin: 10
-                            anchors.verticalCenter: parent.verticalCenter
-                            tileSize: 26
-                            tileRadius: 13
-                            iconSize: 12
-                            iconName: "close"
-                            fillColor: win.panelAlt
-                            iconColor: win.mutedColor
-                            onClicked: appSearch.text = ""
-                        }
-                    }
-
-                    SectionTitle {
-                        Layout.fillWidth: true
-                        Layout.topMargin: 4
-                        label: qsTr("Installed apps")
-                        iconName: "globe"
-                        note: qsTr("%1 apps").arg(win.filteredApps.length)
-                    }
-
-                    // Loading state before cached list exists.
-                    ColumnLayout {
-                        visible: backend.appsLoading && backend.installedApps.length === 0
-                        Layout.fillWidth: true
-                        Layout.topMargin: 24
-                        spacing: 12
-                        BusyIndicator {
-                            Layout.alignment: Qt.AlignHCenter
-                            running: true
-                            implicitWidth: 42
-                            implicitHeight: 42
-                        }
-                        Label {
-                            Layout.alignment: Qt.AlignHCenter
-                            text: qsTr("Loading installed apps…")
-                            font.pixelSize: 14
-                            color: win.mutedColor
-                        }
-                    }
-
-                    // Empty states.
-                    ColumnLayout {
-                        visible: !backend.appsLoading && win.filteredApps.length === 0
-                        Layout.fillWidth: true
-                        Layout.topMargin: 20
-                        spacing: 10
-                        Rectangle {
-                            Layout.alignment: Qt.AlignHCenter
-                            width: 92
-                            height: 92
-                            radius: 46
-                            color: win.panelColor
-                            border.width: 1
-                            border.color: win.borderColor
-                            ZbIcon { anchors.centerIn: parent; iconName: "search"; px: 38; color: win.softColor }
-                        }
-                        Label {
-                            Layout.alignment: Qt.AlignHCenter
-                            text: appSearch.text.length > 0 ? qsTr("No apps found") : qsTr("No installed apps found")
-                            font.pixelSize: 21
-                            font.weight: Font.ExtraBold
-                            color: win.textColor
-                        }
-                        Label {
-                            Layout.alignment: Qt.AlignHCenter
-                            Layout.fillWidth: true
-                            horizontalAlignment: Text.AlignHCenter
-                            text: appSearch.text.length > 0
-                                  ? qsTr("No results for \"%1\".").arg(appSearch.text)
-                                  : qsTr("Install a desktop app with a launcher entry and try again.")
-                            font.pixelSize: 13
-                            color: win.mutedColor
-                            wrapMode: Text.Wrap
-                            lineHeight: 1.4
-                        }
-                        SoftButton {
-                            Layout.alignment: Qt.AlignHCenter
-                            visible: appSearch.text.length > 0
-                            text: qsTr("Clear search")
-                            onClicked: appSearch.text = ""
-                        }
-                    }
-
-                    // App rows.
-                    Rectangle {
-                        visible: win.filteredApps.length > 0
-                        Layout.fillWidth: true
-                        implicitHeight: appRows.height + 12
-                        radius: 22
-                        color: win.panelColor
-                        border.width: 1
-                        border.color: win.borderColor
-                        Column {
-                            id: appRows
-                            x: 6
-                            y: 6
-                            width: parent.width - 12
-                            spacing: 0
-                            Repeater {
-                                model: win.filteredApps
-                                delegate: Button {
-                                    id: appRow
-                                    required property var modelData
-                                    readonly property bool selected: win.appSelected(String(modelData.id))
-                                    objectName: "app_" + modelData.id
-                                    width: appRows.width
-                                    height: 62
-                                    padding: 0
-                                    focusPolicy: Qt.NoFocus
-                                    onClicked: win.toggleApp(String(modelData.id))
-                                    background: Rectangle {
-                                        radius: 15
-                                        color: appRow.selected ? win.activeColor : (appRow.hovered ? win.panelAlt : "transparent")
-                                        Rectangle {
-                                            visible: appRow.selected
-                                            anchors.fill: parent
-                                            anchors.margins: -1
-                                            radius: 16
-                                            color: "transparent"
-                                            border.width: 1
-                                            border.color: win.borderStrong
-                                        }
-                                    }
-                                    contentItem: Item {
-                                        RowLayout {
-                                            anchors.fill: parent
-                                            anchors.leftMargin: 10
-                                            anchors.rightMargin: 10
-                                            spacing: 10
-                                            Rectangle {
-                                                width: 28
-                                                height: 28
-                                                radius: 8
-                                                color: appRow.selected ? win.accentColor : win.innerColor
-                                                border.width: appRow.selected ? 0 : 1
-                                                border.color: win.borderColor
-                                                ZbIcon {
-                                                    visible: appRow.selected
-                                                    anchors.centerIn: parent
-                                                    iconName: "check"
-                                                    px: 16
-                                                    color: "#FFFFFF"
-                                                }
-                                            }
-                                            Rectangle {
-                                                width: 42
-                                                height: 42
-                                                radius: 12
-                                                color: win.appColor(String(appRow.modelData.id))
-                                                clip: true
-                                                Label {
-                                                    anchors.centerIn: parent
-                                                    visible: !appIconImage.visible
-                                                    text: win.appInitial(appRow.modelData.name)
-                                                    font.pixelSize: 19
-                                                    font.weight: Font.ExtraBold
-                                                    color: "#FFFFFF"
-                                                }
-                                                Image {
-                                                    id: appIconImage
-                                                    anchors.fill: parent
-                                                    anchors.margins: 4
-                                                    source: appRow.modelData.iconUrl ? appRow.modelData.iconUrl : ""
-                                                    fillMode: Image.PreserveAspectFit
-                                                    smooth: true
-                                                    asynchronous: true
-                                                    visible: status === Image.Ready
-                                                }
-                                            }
-                                            ColumnLayout {
-                                                Layout.fillWidth: true
-                                                Layout.minimumWidth: 0
-                                                spacing: 1
-                                                Label {
-                                                    Layout.fillWidth: true
-                                                    text: appRow.modelData.name
-                                                    horizontalAlignment: Text.AlignLeft
-                                                    font.pixelSize: 16
-                                                    font.weight: Font.Bold
-                                                    color: win.textColor
-                                                    elide: Text.ElideRight
-                                                }
-                                                Label {
-                                                    Layout.fillWidth: true
-                                                    text: appRow.modelData.id
-                                                    horizontalAlignment: Text.AlignLeft
-                                                    font.pixelSize: 11
-                                                    color: win.faintColor
-                                                    elide: Text.ElideRight
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                }
-            }
-            ZbButton {
-                id: appPickerConfirmButton
-                objectName: "appPickerConfirmButton"
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.bottom: parent.bottom
-                anchors.leftMargin: 24
-                anchors.rightMargin: 24
-                anchors.bottomMargin: 24
-                height: 56
-                iconName: "check"
-                text: qsTr("Confirm selection")
-                onClicked: win.closeAppPicker(true)
-            }
-        }
         }
     }
 

@@ -162,10 +162,10 @@ QByteArray ControlServer::handleCommand(const QString &line) {
                      .arg(m_backend->autoConnect() ? QStringLiteral("on") : QStringLiteral("off"));
         lines << QStringLiteral("Start at login: %1")
                      .arg(m_backend->autoStart() ? QStringLiteral("on") : QStringLiteral("off"));
-        if (m_backend->connected()) {
-            lines << QStringLiteral("HTTP proxy: %1").arg(m_backend->localProxyAddress());
-            lines << QStringLiteral("SOCKS5 proxy: %1").arg(m_backend->localSocksAddress());
-        }
+        lines << QStringLiteral("Connection method: %1").arg(m_backend->connectionMethod());
+        lines << QStringLiteral("Proxy inbound: %1").arg(m_backend->proxyInbound());
+        if (m_backend->connected() && !m_backend->localProxyAddress().isEmpty())
+            lines << QStringLiteral("Local proxy: %1").arg(m_backend->localProxyAddress());
         if (!m_backend->errorMessage().isEmpty())
             lines << QStringLiteral("Error: %1").arg(m_backend->errorMessage());
         return lines.join('\n').toUtf8();

@@ -2,15 +2,14 @@
 
 #include <QString>
 
-// Best-effort system proxy configuration for the local HTTP and SOCKS ports.
+// Best-effort system proxy configuration for the local proxy listener.
+// `inbound` is "http", "socks5" or "mixed"; only the matching system proxy
+// schemes are enabled so no scheme points at a port that is not listening.
 namespace SystemProxy {
 
 bool isSupported();
-bool enable(const QString &host, int httpPort, int socksPort, QString *error = nullptr);
-// Compatibility helper for callers that still have a single listener.
-inline bool enable(const QString &host, int port, QString *error = nullptr) {
-    return enable(host, port, port, error);
-}
+bool enable(const QString &host, int port, const QString &inbound = QStringLiteral("mixed"),
+            QString *error = nullptr);
 bool disable(QString *error = nullptr);
 
 } // namespace SystemProxy

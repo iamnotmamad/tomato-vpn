@@ -523,8 +523,8 @@ QString usableResolvedAddress(const QStringList &addresses, bool allowPrivate) {
 }
 
 QJsonObject buildSingBoxConfig(const QString &mode, const Session &session, const QString &country,
-                               int httpPort, int socksPort, int apiPort, const QString &apiSecret,
-                               const VpnOptions &options) {
+                               int proxyPort, const QString &proxyInbound, int apiPort,
+                               const QString &apiSecret, const VpnOptions &options) {
     const QString cc = country.toUpper();
     const QString host = proxyHost(cc, session.isPremium());
     const bool tun = mode == "tun";
@@ -607,12 +607,20 @@ QJsonObject buildSingBoxConfig(const QString &mode, const Session &session, cons
             {"type", "tun"}, {"tag", "tun-in"}, {"address", QJsonArray{"172.31.255.1/30"}},
             {"auto_route", true}, {"strict_route", options.tunStrictRoute}, {"mtu", mtu}, {"stack", stack}});
     } else {
-        // Two dedicated loopback listeners: apps that only understand HTTP
-        // proxies and apps configured for SOCKS5 each get their own port.
-        inbounds.append(QJsonObject{
-            {"type", "http"}, {"tag", "http-in"}, {"listen", "127.0.0.1"}, {"listen_port", httpPort}});
-        inbounds.append(QJsonObject{
-            {"type", "socks"}, {"tag", "socks-in"}, {"listen", "127.0.0.1"}, {"listen_port", socksPort}});
+        const QString inbound = proxyInbound.trimmed().toLower();
+        if (inbound == "http") {
+            inbounds.append(QJsonObject{
+                {"type", "http"}, {"tag", "http-in"}, {"listen", "127.0.0.1"},
+                {"listen_port", proxyPort}});
+        } else if (inbound == "socks5") {
+            inbounds.append(QJsonObject{
+                {"type", "socks"}, {"tag", "socks-in"}, {"listen", "127.0.0.1"},
+                {"listen_port", proxyPort}});
+        } else {
+            inbounds.append(QJsonObject{
+                {"type", "mixed"}, {"tag", "mixed-in"}, {"listen", "127.0.0.1"},
+                {"listen_port", proxyPort}});
+        }
     }
 
     QStringList bypassProcesses;

@@ -758,19 +758,30 @@ private slots:
         session.accessToken = "token-abc";
         session.refreshToken = "rt";
         const QJsonObject config =
-            zb::buildSingBoxConfig("proxy", session, "GB", 17890, 17891, 19090, "api-secret");
+            zb::buildSingBoxConfig("proxy", session, "GB", 17890, "mixed", 19090, "api-secret");
         const QJsonArray inbounds = config.value("inbounds").toArray();
-        QCOMPARE(inbounds.size(), 2);
-        const QJsonObject httpInbound = inbounds.at(0).toObject();
-        QCOMPARE(httpInbound.value("type").toString(), QString("http"));
-        QCOMPARE(httpInbound.value("tag").toString(), QString("http-in"));
-        QCOMPARE(httpInbound.value("listen").toString(), QString("127.0.0.1"));
-        QCOMPARE(httpInbound.value("listen_port").toInt(), 17890);
-        const QJsonObject socksInbound = inbounds.at(1).toObject();
-        QCOMPARE(socksInbound.value("type").toString(), QString("socks"));
-        QCOMPARE(socksInbound.value("tag").toString(), QString("socks-in"));
-        QCOMPARE(socksInbound.value("listen").toString(), QString("127.0.0.1"));
-        QCOMPARE(socksInbound.value("listen_port").toInt(), 17891);
+        QCOMPARE(inbounds.size(), 1);
+        const QJsonObject mixedInbound = inbounds.at(0).toObject();
+        QCOMPARE(mixedInbound.value("type").toString(), QString("mixed"));
+        QCOMPARE(mixedInbound.value("tag").toString(), QString("mixed-in"));
+        QCOMPARE(mixedInbound.value("listen").toString(), QString("127.0.0.1"));
+        QCOMPARE(mixedInbound.value("listen_port").toInt(), 17890);
+
+        const QJsonObject httpConfig =
+            zb::buildSingBoxConfig("proxy", session, "GB", 17891, "http", 19090, "api-secret");
+        const QJsonArray httpInbounds = httpConfig.value("inbounds").toArray();
+        QCOMPARE(httpInbounds.size(), 1);
+        QCOMPARE(httpInbounds.at(0).toObject().value("type").toString(), QString("http"));
+        QCOMPARE(httpInbounds.at(0).toObject().value("tag").toString(), QString("http-in"));
+        QCOMPARE(httpInbounds.at(0).toObject().value("listen_port").toInt(), 17891);
+
+        const QJsonObject socksConfig =
+            zb::buildSingBoxConfig("proxy", session, "GB", 17892, "socks5", 19090, "api-secret");
+        const QJsonArray socksInbounds = socksConfig.value("inbounds").toArray();
+        QCOMPARE(socksInbounds.size(), 1);
+        QCOMPARE(socksInbounds.at(0).toObject().value("type").toString(), QString("socks"));
+        QCOMPARE(socksInbounds.at(0).toObject().value("tag").toString(), QString("socks-in"));
+        QCOMPARE(socksInbounds.at(0).toObject().value("listen_port").toInt(), 17892);
 
         const QJsonArray outbounds = config.value("outbounds").toArray();
         QCOMPARE(outbounds.size(), 1);
@@ -793,7 +804,7 @@ private slots:
 
         // Premium routes through the gateway hosts.
         session.plan = "premium";
-        const QJsonObject premium = zb::buildSingBoxConfig("proxy", session, "JP", 17892, 17893, 19091, "s");
+        const QJsonObject premium = zb::buildSingBoxConfig("proxy", session, "JP", 17892, "mixed", 19091, "s");
         const QJsonObject premiumOut = premium.value("outbounds").toArray().at(0).toObject();
         QCOMPARE(premiumOut.value("server").toString(), QString("jp.gw.zoneblade.com"));
         QCOMPARE(premiumOut.value("password").toString(), QString("country-JP"));
@@ -804,7 +815,7 @@ private slots:
         session.deviceId = "dev-1";
         session.accessToken = "token-abc";
         session.refreshToken = "rt";
-        const QJsonObject config = zb::buildSingBoxConfig("tun", session, "DE", 0, 0, 19092, "secret");
+        const QJsonObject config = zb::buildSingBoxConfig("tun", session, "DE", 0, "mixed", 19092, "secret");
         const QJsonArray inbounds = config.value("inbounds").toArray();
         QCOMPARE(inbounds.size(), 1);
         const QJsonObject inbound = inbounds.at(0).toObject();
@@ -818,7 +829,7 @@ private slots:
         zb::VpnOptions mixedStack;
         mixedStack.tunStack = "mixed";
         const QJsonObject mixedConfig =
-            zb::buildSingBoxConfig("tun", session, "DE", 0, 0, 19095, "secret", mixedStack);
+            zb::buildSingBoxConfig("tun", session, "DE", 0, "mixed", 19095, "secret", mixedStack);
         const QString effectiveStack = mixedConfig.value("inbounds").toArray().at(0).toObject()
                                            .value("stack").toString();
 #if defined(Q_OS_LINUX)
@@ -871,7 +882,7 @@ private slots:
         zb::VpnOptions pinnedOptions;
         pinnedOptions.gatewayAddress = "63.183.77.25";
         const QJsonObject pinned =
-            zb::buildSingBoxConfig("tun", session, "DE", 0, 0, 19092, "secret", pinnedOptions);
+            zb::buildSingBoxConfig("tun", session, "DE", 0, "mixed", 19092, "secret", pinnedOptions);
         const QJsonObject pinnedOut = pinned.value("outbounds").toArray().at(0).toObject();
         QCOMPARE(pinnedOut.value("server").toString(), QString("63.183.77.25"));
         QCOMPARE(pinnedOut.value("tls").toObject().value("server_name").toString(),
@@ -911,7 +922,7 @@ private slots:
         options.blockQuic = true;
         options.bypassList = "example.com, *.lan\n10.0.0.0/8";
 
-        const QJsonObject proxy = zb::buildSingBoxConfig("proxy", session, "GB", 17890, 17891, 19090, "secret", options);
+        const QJsonObject proxy = zb::buildSingBoxConfig("proxy", session, "GB", 17890, "mixed", 19090, "secret", options);
         const QJsonArray outbounds = proxy.value("outbounds").toArray();
         QCOMPARE(outbounds.size(), 3);
         const QJsonObject zbOut = outbounds.at(0).toObject();
@@ -951,7 +962,7 @@ private slots:
         tunOptions.dnsProvider = "google";
         tunOptions.bypassList = "intranet.example, 192.168.10.0/24";
         tunOptions.tunBypassProcessNames = {"arman-vpn-core", " shadow-socks ", ""};
-        const QJsonObject tun = zb::buildSingBoxConfig("tun", session, "GB", 0, 0, 19090, "secret", tunOptions);
+        const QJsonObject tun = zb::buildSingBoxConfig("tun", session, "GB", 0, "mixed", 19090, "secret", tunOptions);
         const QJsonArray tunOutbounds = tun.value("outbounds").toArray();
         QCOMPARE(tunOutbounds.size(), 3);
         QCOMPARE(tunOutbounds.at(0).toObject().value("detour").toString(), QString("upstream"));
@@ -1004,7 +1015,7 @@ private slots:
         pinnedTunOptions.gatewayAddress = "63.183.77.25";
         pinnedTunOptions.upstreamAddress = "185.199.108.10";
         const QJsonObject pinnedTun =
-            zb::buildSingBoxConfig("tun", session, "GB", 0, 0, 19090, "secret", pinnedTunOptions);
+            zb::buildSingBoxConfig("tun", session, "GB", 0, "mixed", 19090, "secret", pinnedTunOptions);
         const QJsonArray pinnedTunOut = pinnedTun.value("outbounds").toArray();
         QCOMPARE(pinnedTunOut.at(0).toObject().value("server").toString(), QString("63.183.77.25"));
         QCOMPARE(pinnedTunOut.at(0).toObject().value("tls").toObject().value("server_name").toString(),
@@ -1026,7 +1037,7 @@ private slots:
         partialUpstream.gatewayAddress = "63.183.77.25";
         partialUpstream.upstreamAddress.clear();
         const QJsonObject partialUpstreamConfig =
-            zb::buildSingBoxConfig("tun", session, "GB", 0, 0, 19090, "secret", partialUpstream);
+            zb::buildSingBoxConfig("tun", session, "GB", 0, "mixed", 19090, "secret", partialUpstream);
         const QJsonArray partialOut = partialUpstreamConfig.value("outbounds").toArray();
         QVERIFY(!partialOut.at(0).toObject().contains("domain_resolver"));
         QCOMPARE(partialOut.at(1).toObject().value("domain_resolver").toString(), QString("bootstrap"));
@@ -1042,7 +1053,7 @@ private slots:
         partialGateway.gatewayAddress.clear();
         partialGateway.upstreamAddress = "185.199.108.10";
         const QJsonObject partialGatewayConfig =
-            zb::buildSingBoxConfig("tun", session, "GB", 0, 0, 19090, "secret", partialGateway);
+            zb::buildSingBoxConfig("tun", session, "GB", 0, "mixed", 19090, "secret", partialGateway);
         const QJsonArray gatewayOut = partialGatewayConfig.value("outbounds").toArray();
         QCOMPARE(gatewayOut.at(0).toObject().value("domain_resolver").toString(), QString("zb-bootstrap"));
         QVERIFY(!gatewayOut.at(1).toObject().contains("domain_resolver"));
@@ -1058,7 +1069,7 @@ private slots:
         zb::VpnOptions invalid;
         invalid.upstreamProxy = "ftp://bad:21";
         invalid.bypassList = "good.example bad_domain 300.1.2.3";
-        const QJsonObject fallback = zb::buildSingBoxConfig("proxy", session, "GB", 17890, 17891, 19090, "secret", invalid);
+        const QJsonObject fallback = zb::buildSingBoxConfig("proxy", session, "GB", 17890, "mixed", 19090, "secret", invalid);
         const QJsonArray fallbackOut = fallback.value("outbounds").toArray();
         QCOMPARE(fallbackOut.size(), 2);
         QVERIFY(!fallbackOut.at(0).toObject().contains("detour"));
@@ -1102,7 +1113,7 @@ private slots:
         for (const auto &entry : cases) {
             const QString mode = entry.first.startsWith("tun") ? "tun" : "proxy";
             const QString path = dir.path() + "/" + entry.first + ".json";
-            QVERIFY(write(path, QJsonDocument(zb::buildSingBoxConfig(mode, session, "GB", 17890, 17891, 19090,
+            QVERIFY(write(path, QJsonDocument(zb::buildSingBoxConfig(mode, session, "GB", 17890, "mixed", 19090,
                                                                      "secret", entry.second))
                                     .toJson(QJsonDocument::Indented)));
             QProcess process;
@@ -1388,18 +1399,17 @@ private slots:
             QCOMPARE(backend.mode(), QString("tun"));
             backend.setUseSystemProxy(true);
             QVERIFY(backend.useSystemProxy());
+            QCOMPARE(backend.proxyInbound(), QString("mixed"));
             backend.setConfiguredProxyPort(17999);
             QCOMPARE(backend.configuredProxyPort(), 17999);
             backend.setConfiguredProxyPort(80); // out of range
             QCOMPARE(backend.configuredProxyPort(), 17999);
-            backend.setConfiguredSocksPort(18001);
-            QCOMPARE(backend.configuredSocksPort(), 18001);
-            backend.setConfiguredSocksPort(80); // out of range
-            QCOMPARE(backend.configuredSocksPort(), 18001);
-            backend.setConfiguredSocksPort(17999); // collides with the HTTP port
-            QCOMPARE(backend.configuredSocksPort(), 18001);
-            backend.setConfiguredProxyPort(18001); // collides with the SOCKS5 port
-            QCOMPARE(backend.configuredProxyPort(), 17999);
+            backend.setProxyInbound("http");
+            QCOMPARE(backend.proxyInbound(), QString("http"));
+            backend.setProxyInbound("bogus");
+            QCOMPARE(backend.proxyInbound(), QString("http"));
+            backend.setProxyInbound("socks5");
+            QCOMPARE(backend.proxyInbound(), QString("socks5"));
             backend.setSingBoxPath("/nonexistent/zoneblade-sing-box");
             QVERIFY(!backend.singBoxAvailable());
             QVERIFY(backend.singBoxStatus().contains("not an executable"));
@@ -1450,7 +1460,7 @@ private slots:
         QCOMPARE(restored.mode(), QString("tun"));
         QVERIFY(restored.useSystemProxy());
         QCOMPARE(restored.configuredProxyPort(), 17999);
-        QCOMPARE(restored.configuredSocksPort(), 18001);
+        QCOMPARE(restored.proxyInbound(), QString("socks5"));
         QVERIFY(!restored.singBoxAvailable());
         QVERIFY(!restored.signedIn());
         QCOMPARE(restored.statusText(), QString("Not connected"));
@@ -1463,6 +1473,24 @@ private slots:
         QCOMPARE(restored.dnsProviderLabel(), QString("Google"));
         QCOMPARE(restored.bypassList(), QString("example.com, 10.0.0.0/8"));
         QCOMPARE(restored.bypassRuleCount(), 2);
+    }
+
+    void backendMigratesLegacyProxySettings() {
+        QTemporaryDir data;
+        {
+            QSettings settings(data.path() + "/settings.ini", QSettings::IniFormat);
+            settings.setValue("mode", "proxy");
+            settings.setValue("useSystemProxy", false);
+            settings.setValue("proxyPort", 18000);
+            settings.setValue("socksPort", 18001);
+            settings.setValue("perAppMode", "only");
+            settings.sync();
+        }
+        Backend backend(data.path());
+        backend.bootstrap();
+        QCOMPARE(backend.connectionMethod(), QString("proxy"));
+        QCOMPARE(backend.configuredProxyPort(), 18000);
+        QCOMPARE(backend.proxyInbound(), QString("mixed"));
     }
 
     void backendConnectWithoutDeviceExplainsWhatToDo() {
@@ -1545,6 +1573,7 @@ private slots:
             QCOMPARE(backend.selectedCountry(), QString("GB"));
             QVERIFY(backend.errorMessage().contains("not available"));
             QVERIFY(backend.errorMessage().contains("France"));
+            QVERIFY(!backend.errorMessage().contains("plan"));
             backend.setCountry("ZZ");
             QCOMPARE(backend.selectedCountry(), QString("GB"));
             backend.setCountry("JP");
@@ -1598,7 +1627,7 @@ private slots:
         qunsetenv("ZONEBLADE_API_BASE");
     }
 
-    void backendPremiumWarpPerAppSettingsAndReset() {
+    void backendWarpSettingsAndReset() {
         FakeApi api;
         const QByteArray oldApi = qgetenv("ZONEBLADE_API_BASE");
         qputenv("ZONEBLADE_API_BASE", api.baseUrl().toUtf8());
@@ -1611,15 +1640,10 @@ private slots:
             QVERIFY(!backend.warpEnabled());
             QVERIFY(!backend.warpAuto());
             QVERIFY(!backend.warpCaptcha());
-            QCOMPARE(backend.perAppMode(), QString("off"));
-            QVERIFY(backend.perAppPackages().isEmpty());
 
             backend.setWarpEnabled(true);
             backend.setWarpAuto(true);
             backend.setWarpCaptcha(true);
-            backend.setPerAppPackages({"org.example.Mail", " org.example.Mail ", "org.example.Chat"});
-            QCOMPARE(backend.perAppPackages(), QStringList({"org.example.Mail", "org.example.Chat"}));
-            backend.setPerAppMode("exclude");
             backend.setShowPremiumCountries(true);
             const QVariantList all = backend.countries();
             QCOMPARE(all.size(), 180);
@@ -1642,8 +1666,6 @@ private slots:
             QVERIFY(restored.warpEnabled());
             QVERIFY(restored.warpAuto());
             QVERIFY(restored.warpCaptcha());
-            QCOMPARE(restored.perAppMode(), QString("exclude"));
-            QCOMPARE(restored.perAppPackages(), QStringList({"org.example.Mail", "org.example.Chat"}));
             QCOMPARE(restored.countries().size(), 180);
 
             restored.setBypassList("example.com");
@@ -1654,8 +1676,6 @@ private slots:
             QVERIFY(!restored.warpEnabled());
             QVERIFY(!restored.warpAuto());
             QVERIFY(!restored.warpCaptcha());
-            QCOMPARE(restored.perAppMode(), QString("off"));
-            QVERIFY(restored.perAppPackages().isEmpty());
             QCOMPARE(restored.countries().size(), 5);
             QVERIFY(restored.bypassList().isEmpty());
             QCOMPARE(restored.dnsProvider(), QString("cloudflare"));
@@ -1667,23 +1687,9 @@ private slots:
             qputenv("ZONEBLADE_API_BASE", oldApi);
     }
 
-    void backendAppsCachePingsTrafficAndLogHelpers() {
+    void backendPingsTrafficAndLogHelpers() {
         QTemporaryDir data;
-        const QJsonArray apps{
-            QJsonObject{{"id", "org.example.Mail"}, {"name", "Mail"}, {"icon", "mail"},
-                        {"iconUrl", "file:///tmp/mail.png"}},
-            QJsonObject{{"id", "org.example.Chat"}, {"name", "Chat"}, {"icon", "chat"},
-                        {"iconUrl", ""}},
-        };
-        QVERIFY(write(data.path() + "/apps.json", QJsonDocument(apps).toJson()));
         Backend backend(data.path());
-        QCOMPARE(backend.installedApps().size(), 2);
-        QCOMPARE(backend.installedApps().first().toMap().value("id").toString(), QString("org.example.Mail"));
-        QCOMPARE(backend.installedApps().first().toMap().value("name").toString(), QString("Mail"));
-
-        backend.refreshInstalledApps();
-        QTRY_VERIFY_WITH_TIMEOUT(!backend.appsLoading(), 5000);
-        QVERIFY(!backend.installedApps().isEmpty());
 
         QVERIFY(!backend.countryPingRunning());
         backend.startCountryPingTest();
@@ -1712,6 +1718,9 @@ private slots:
             QCOMPARE(backend.connectionMethod(), QString("system-proxy"));
             QCOMPARE(backend.mode(), QString("proxy"));
             QVERIFY(backend.useSystemProxy());
+            QCOMPARE(backend.proxyInbound(), QString("mixed"));
+            backend.setProxyInbound("socks5");
+            QCOMPARE(backend.proxyInbound(), QString("socks5"));
 
             backend.setConnectionMethod("proxy");
             QCOMPARE(backend.connectionMethod(), QString("proxy"));
@@ -1754,6 +1763,7 @@ private slots:
         QCOMPARE(restored.connectionMethod(), QString("system-proxy"));
         QCOMPARE(restored.mode(), QString("proxy"));
         QVERIFY(restored.useSystemProxy());
+        QCOMPARE(restored.proxyInbound(), QString("socks5"));
     }
 
     void backendAutoConnectOnLaunch() {
@@ -1830,16 +1840,12 @@ private slots:
         QVERIFY(QFile::exists(configPath));
         const QJsonObject config = QJsonDocument::fromJson(contents(configPath)).object();
         const QJsonArray inbounds = config.value("inbounds").toArray();
-        QCOMPARE(inbounds.size(), 2);
-        QCOMPARE(inbounds.at(0).toObject().value("type").toString(), QString("http"));
+        QCOMPARE(inbounds.size(), 1);
+        QCOMPARE(inbounds.at(0).toObject().value("type").toString(), QString("mixed"));
+        QCOMPARE(inbounds.at(0).toObject().value("tag").toString(), QString("mixed-in"));
         QCOMPARE(inbounds.at(0).toObject().value("listen_port").toInt(), backend.activeProxyPort());
-        QCOMPARE(inbounds.at(1).toObject().value("type").toString(), QString("socks"));
-        QCOMPARE(inbounds.at(1).toObject().value("listen_port").toInt(), backend.activeSocksPort());
         QVERIFY(backend.activeProxyPort() > 0);
-        QVERIFY(backend.activeSocksPort() > 0);
-        QVERIFY(backend.activeProxyPort() != backend.activeSocksPort());
         QCOMPARE(backend.localProxyAddress(), QStringLiteral("127.0.0.1:%1").arg(backend.activeProxyPort()));
-        QCOMPARE(backend.localSocksAddress(), QStringLiteral("127.0.0.1:%1").arg(backend.activeSocksPort()));
         const QJsonArray outbounds = config.value("outbounds").toArray();
         QCOMPARE(outbounds.size(), 3);
         QCOMPARE(outbounds.at(0).toObject().value("detour").toString(), QString("upstream"));
@@ -1895,11 +1901,6 @@ private slots:
         QVERIFY(probe.listen(QHostAddress::LocalHost, 0));
         const int port = probe.serverPort();
         probe.close();
-        QTcpServer socksProbe;
-        QVERIFY(socksProbe.listen(QHostAddress::LocalHost, 0));
-        const int socksPort = socksProbe.serverPort();
-        socksProbe.close();
-        QVERIFY(port != socksPort);
 
         Backend backend(data.path());
         backend.bootstrap();
@@ -1908,7 +1909,6 @@ private slots:
         backend.setUseSystemProxy(false);
         backend.setSingBoxPath(binary);
         backend.setConfiguredProxyPort(port);
-        backend.setConfiguredSocksPort(socksPort);
         backend.setUpstreamProxy("socks5://127.0.0.1:1");
         backend.connectVpn();
         QTRY_VERIFY_WITH_TIMEOUT(canConnect(static_cast<quint16>(port)), 15000);
@@ -1918,11 +1918,10 @@ private slots:
         {
             const QJsonArray inbounds = QJsonDocument::fromJson(contents(configPath)).object()
                                             .value("inbounds").toArray();
-            QCOMPARE(inbounds.size(), 2);
-            QCOMPARE(inbounds.at(0).toObject().value("type").toString(), QString("http"));
+            QCOMPARE(inbounds.size(), 1);
+            QCOMPARE(inbounds.at(0).toObject().value("type").toString(), QString("mixed"));
+            QCOMPARE(inbounds.at(0).toObject().value("tag").toString(), QString("mixed-in"));
             QCOMPARE(inbounds.at(0).toObject().value("listen_port").toInt(), port);
-            QCOMPARE(inbounds.at(1).toObject().value("type").toString(), QString("socks"));
-            QCOMPARE(inbounds.at(1).toObject().value("listen_port").toInt(), socksPort);
         }
 
         // Feature changes rewrite the config and reload sing-box in place.
@@ -1986,7 +1985,7 @@ private slots:
         qunsetenv("ZONEBLADE_API_BASE");
     }
 
-    void backendLiveProxyListensOnHttpAndSocksPorts() {
+    void backendLiveProxyListensOnSingleInbound() {
         const QString binary = Engine::findBinary();
         if (binary.isEmpty())
             QSKIP("sing-box is not installed in this environment");
@@ -2003,50 +2002,45 @@ private slots:
         session.label = "Tomato VPN Desktop (test)";
         QVERIFY(write(data.path() + "/session.json", QJsonDocument(session.toJson()).toJson()));
 
-        QTcpServer httpProbe;
-        QVERIFY(httpProbe.listen(QHostAddress::LocalHost, 0));
-        const int httpPort = httpProbe.serverPort();
-        httpProbe.close();
-        QTcpServer socksProbe;
-        QVERIFY(socksProbe.listen(QHostAddress::LocalHost, 0));
-        const int socksPort = socksProbe.serverPort();
-        socksProbe.close();
-        QVERIFY(httpPort != socksPort);
+        QTcpServer probe;
+        QVERIFY(probe.listen(QHostAddress::LocalHost, 0));
+        const int port = probe.serverPort();
+        probe.close();
 
         Backend backend(data.path());
         backend.bootstrap();
         QVERIFY(backend.signedIn());
         backend.setUseSystemProxy(false);
         backend.setSingBoxPath(binary);
-        backend.setConfiguredProxyPort(httpPort);
-        backend.setConfiguredSocksPort(socksPort);
+        backend.setConfiguredProxyPort(port);
         backend.connectVpn();
-        QTRY_VERIFY_WITH_TIMEOUT(canConnect(static_cast<quint16>(httpPort)), 15000);
+        QTRY_VERIFY_WITH_TIMEOUT(canConnect(static_cast<quint16>(port)), 15000);
         QVERIFY(backend.connecting() || backend.connected());
         QVERIFY2(backend.errorMessage().isEmpty(), qPrintable(backend.errorMessage()));
-        QCOMPARE(backend.activeProxyPort(), httpPort);
-        QCOMPARE(backend.activeSocksPort(), socksPort);
-        QCOMPARE(backend.localProxyAddress(), QStringLiteral("127.0.0.1:%1").arg(httpPort));
-        QCOMPARE(backend.localSocksAddress(), QStringLiteral("127.0.0.1:%1").arg(socksPort));
-        QVERIFY(httpPort != socksPort);
+        QCOMPARE(backend.activeProxyPort(), port);
+        QCOMPARE(backend.localProxyAddress(), QStringLiteral("127.0.0.1:%1").arg(port));
 
         const QJsonObject config = QJsonDocument::fromJson(contents(data.path() + "/sing-box.json")).object();
         const QJsonArray inbounds = config.value("inbounds").toArray();
-        QCOMPARE(inbounds.size(), 2);
-        QCOMPARE(inbounds.at(0).toObject().value("type").toString(), QString("http"));
-        QCOMPARE(inbounds.at(0).toObject().value("listen_port").toInt(), httpPort);
-        QCOMPARE(inbounds.at(1).toObject().value("type").toString(), QString("socks"));
-        QCOMPARE(inbounds.at(1).toObject().value("listen_port").toInt(), socksPort);
+        QCOMPARE(inbounds.size(), 1);
+        QCOMPARE(inbounds.at(0).toObject().value("type").toString(), QString("mixed"));
+        QCOMPARE(inbounds.at(0).toObject().value("tag").toString(), QString("mixed-in"));
+        QCOMPARE(inbounds.at(0).toObject().value("listen_port").toInt(), port);
 
-        // Both dedicated loopback listeners accept connections, and the SOCKS
-        // listener completes a no-auth SOCKS5 greeting.
+        // The single mixed loopback listener accepts both HTTP and SOCKS5.
+        // An origin-form request is rejected locally by the HTTP proxy parser,
+        // so this checks the HTTP inbound without depending on the exit server.
         QTcpSocket httpSocket;
-        httpSocket.connectToHost(QHostAddress::LocalHost, static_cast<quint16>(httpPort));
+        httpSocket.connectToHost(QHostAddress::LocalHost, static_cast<quint16>(port));
         QTRY_VERIFY_WITH_TIMEOUT(httpSocket.state() == QTcpSocket::ConnectedState, 3000);
+        httpSocket.write("GET / HTTP/1.1\r\nHost: example.com\r\n\r\n");
+        httpSocket.flush();
+        QTRY_VERIFY_WITH_TIMEOUT(httpSocket.bytesAvailable() > 0, 3000);
+        QVERIFY(httpSocket.readAll().startsWith("HTTP/1.1 400 Bad Request"));
         httpSocket.abort();
 
         QTcpSocket socksSocket;
-        socksSocket.connectToHost(QHostAddress::LocalHost, static_cast<quint16>(socksPort));
+        socksSocket.connectToHost(QHostAddress::LocalHost, static_cast<quint16>(port));
         QTRY_VERIFY_WITH_TIMEOUT(socksSocket.state() == QTcpSocket::ConnectedState, 3000);
         socksSocket.write(QByteArray::fromHex("050100"));
         socksSocket.flush();
@@ -2057,7 +2051,6 @@ private slots:
         backend.disconnectVpn();
         QTRY_VERIFY(!backend.connected());
         QVERIFY(backend.localProxyAddress().isEmpty());
-        QVERIFY(backend.localSocksAddress().isEmpty());
         if (oldApi.isEmpty())
             qunsetenv("ZONEBLADE_API_BASE");
         else
@@ -2295,7 +2288,7 @@ private slots:
         QVERIFY(SystemProxy::isSupported());
 
         QString error;
-        QVERIFY2(SystemProxy::enable("127.0.0.1", 17999, 18080, &error), qPrintable(error));
+        QVERIFY2(SystemProxy::enable("127.0.0.1", 17999, "mixed", &error), qPrintable(error));
         const QString log = QString::fromUtf8(contents(logPath));
         QVERIFY(log.contains("gsettings|list-keys|org.gnome.system.proxy"));
         QVERIFY(log.contains("gsettings|set|org.gnome.system.proxy|mode|manual"));
@@ -2304,22 +2297,22 @@ private slots:
         QVERIFY(log.contains("gsettings|set|org.gnome.system.proxy.https|host|127.0.0.1"));
         QVERIFY(log.contains("gsettings|set|org.gnome.system.proxy.https|port|17999"));
         QVERIFY(log.contains("gsettings|set|org.gnome.system.proxy.socks|host|127.0.0.1"));
-        QVERIFY(log.contains("gsettings|set|org.gnome.system.proxy.socks|port|18080"));
+        QVERIFY(log.contains("gsettings|set|org.gnome.system.proxy.socks|port|17999"));
         QVERIFY(log.contains(
             "gsettings|set|org.gnome.system.proxy|ignore-hosts|['localhost', '127.0.0.0/8', '::1']"));
         QVERIFY(log.contains("systemctl|--user|set-environment|http_proxy=http://127.0.0.1:17999|"));
         QVERIFY(log.contains("|https_proxy=http://127.0.0.1:17999|"));
         QVERIFY(log.contains("|HTTP_PROXY=http://127.0.0.1:17999|"));
         QVERIFY(log.contains("|HTTPS_PROXY=http://127.0.0.1:17999|"));
-        QVERIFY(log.contains("|socks_proxy=socks5h://127.0.0.1:18080|"));
-        QVERIFY(log.contains("|all_proxy=socks5h://127.0.0.1:18080|"));
-        QVERIFY(log.contains("|SOCKS_PROXY=socks5h://127.0.0.1:18080|"));
-        QVERIFY(log.contains("|ALL_PROXY=socks5h://127.0.0.1:18080|"));
+        QVERIFY(log.contains("|socks_proxy=socks5h://127.0.0.1:17999|"));
+        QVERIFY(log.contains("|all_proxy=socks5h://127.0.0.1:17999|"));
+        QVERIFY(log.contains("|SOCKS_PROXY=socks5h://127.0.0.1:17999|"));
+        QVERIFY(log.contains("|ALL_PROXY=socks5h://127.0.0.1:17999|"));
         QVERIFY(log.contains("|no_proxy=localhost,127.0.0.1,::1|"));
         QVERIFY(log.contains("|NO_PROXY=localhost,127.0.0.1,::1"));
         QVERIFY(log.contains("dbus-update-activation-environment|http_proxy=http://127.0.0.1:17999|"));
         QVERIFY(log.contains("hyprctl|eval|hl.env(\"http_proxy\", \"http://127.0.0.1:17999\")"));
-        QVERIFY(log.contains("hl.env(\"all_proxy\", \"socks5h://127.0.0.1:18080\")"));
+        QVERIFY(log.contains("hl.env(\"all_proxy\", \"socks5h://127.0.0.1:17999\")"));
         QVERIFY(log.contains("hl.env(\"NO_PROXY\", \"localhost,127.0.0.1,::1\")"));
 
         QVERIFY(write(logPath, {}));
@@ -2338,6 +2331,36 @@ private slots:
         QVERIFY(cleared.contains("hl.env(\"all_proxy\", \"\")"));
     }
 
+    void linuxSystemProxyFollowsSelectedInbound() {
+        QTemporaryDir dir;
+        PathRestorer pathRestorer;
+        const QString bin = dir.path() + "/bin";
+        const QString logPath = dir.path() + "/calls.log";
+        QVERIFY(installFakeSystemProxyTools(bin, logPath));
+        qputenv("PATH", (bin + ":" + pathRestorer.oldPath).toUtf8());
+        QString error;
+
+        QVERIFY2(SystemProxy::enable("127.0.0.1", 18001, "http", &error), qPrintable(error));
+        QString log = QString::fromUtf8(contents(logPath));
+        QVERIFY(log.contains("gsettings|set|org.gnome.system.proxy.http|host|127.0.0.1"));
+        QVERIFY(log.contains("gsettings|set|org.gnome.system.proxy.socks|host|"));
+        QVERIFY(log.contains("gsettings|set|org.gnome.system.proxy.socks|port|0"));
+        QVERIFY(log.contains("http_proxy=http://127.0.0.1:18001"));
+        QVERIFY(log.contains("socks_proxy=|all_proxy=|SOCKS_PROXY=|ALL_PROXY=|no_proxy="));
+        QVERIFY(!log.contains("socks_proxy=socks5h://"));
+
+        QVERIFY(write(logPath, {}));
+        QVERIFY2(SystemProxy::enable("127.0.0.1", 18002, "socks5", &error), qPrintable(error));
+        log = QString::fromUtf8(contents(logPath));
+        QVERIFY(log.contains("gsettings|set|org.gnome.system.proxy.http|host|"));
+        QVERIFY(log.contains("gsettings|set|org.gnome.system.proxy.http|port|0"));
+        QVERIFY(log.contains("gsettings|set|org.gnome.system.proxy.https|host|"));
+        QVERIFY(log.contains("gsettings|set|org.gnome.system.proxy.socks|host|127.0.0.1"));
+        QVERIFY(log.contains("gsettings|set|org.gnome.system.proxy.socks|port|18002"));
+        QVERIFY(log.contains("socks_proxy=socks5h://127.0.0.1:18002"));
+        QVERIFY(!log.contains("http_proxy=http://127.0.0.1:18002"));
+    }
+
     void linuxSystemProxySucceedsWhenOneBackendWorks() {
         QTemporaryDir dir;
         PathRestorer pathRestorer;
@@ -2347,10 +2370,10 @@ private slots:
         QVERIFY(installFakeSystemProxyTools(bin, logPath, 1));
         qputenv("PATH", (bin + ":" + pathRestorer.oldPath).toUtf8());
         QString error;
-        QVERIFY2(SystemProxy::enable("127.0.0.1", 17890, 17891, &error), qPrintable(error));
+        QVERIFY2(SystemProxy::enable("127.0.0.1", 17890, "mixed", &error), qPrintable(error));
         const QString log = QString::fromUtf8(contents(logPath));
         QVERIFY(log.contains("systemctl|--user|set-environment|http_proxy=http://127.0.0.1:17890|"));
-        QVERIFY(log.contains("socks_proxy=socks5h://127.0.0.1:17891"));
+        QVERIFY(log.contains("socks_proxy=socks5h://127.0.0.1:17890"));
     }
 
     void backendClearsStaleSystemProxyOnLaunch() {
@@ -2780,9 +2803,9 @@ private slots:
         auto *systemMode = item(window->contentItem(), "systemProxyModeButton");
         auto *tunMode = item(window->contentItem(), "tunModeButton");
         QVERIFY(proxyMode && systemMode && tunMode);
-        QCOMPARE(proxyMode->property("text").toString(), QString("Proxy server"));
-        QCOMPARE(systemMode->property("text").toString(), QString("System proxy"));
-        QCOMPARE(tunMode->property("text").toString(), QString("System tunnel"));
+        QCOMPARE(proxyMode->property("text").toString(), QString("Proxy Server"));
+        QCOMPARE(systemMode->property("text").toString(), QString("System Proxy"));
+        QCOMPARE(tunMode->property("text").toString(), QString("Tunnel"));
         QVERIFY(systemMode->property("highlighted").toBool());
         QMetaObject::invokeMethod(proxyMode, "clicked");
         QCOMPARE(backend.connectionMethod(), QString("proxy"));
@@ -2790,28 +2813,36 @@ private slots:
         QMetaObject::invokeMethod(systemMode, "clicked");
         QCOMPARE(backend.connectionMethod(), QString("system-proxy"));
         QTRY_COMPARE(item(window->contentItem(), "homeConnectionMethod")->property("text").toString(),
-                     QString("System proxy"));
+                     QString("System Proxy"));
         QMetaObject::invokeMethod(proxyMode, "clicked");
         QCOMPARE(backend.connectionMethod(), QString("proxy"));
+        QVERIFY(!item(window->contentItem(), "socksPortField"));
+        QVERIFY(!item(window->contentItem(), "socksAddressLabel"));
+        auto *inboundHttp = item(window->contentItem(), "inbound_http");
+        auto *inboundSocks = item(window->contentItem(), "inbound_socks5");
+        auto *inboundMixed = item(window->contentItem(), "inbound_mixed");
+        QVERIFY(inboundHttp && inboundSocks && inboundMixed);
+        QVERIFY(inboundMixed->property("highlighted").toBool());
+        QMetaObject::invokeMethod(inboundSocks, "clicked");
+        QTRY_COMPARE(backend.proxyInbound(), QString("socks5"));
+        QTRY_VERIFY(inboundSocks->property("highlighted").toBool());
+        QMetaObject::invokeMethod(inboundHttp, "clicked");
+        QTRY_COMPARE(backend.proxyInbound(), QString("http"));
+        QTRY_VERIFY(inboundHttp->property("highlighted").toBool());
+        QMetaObject::invokeMethod(inboundMixed, "clicked");
+        QTRY_COMPARE(backend.proxyInbound(), QString("mixed"));
         auto *portField = item(window->contentItem(), "portField");
-        auto *socksPortField = item(window->contentItem(), "socksPortField");
-        QVERIFY(portField && socksPortField);
+        QVERIFY(portField);
         QCOMPARE(portField->property("text").toString(), QString("17890"));
-        QCOMPARE(socksPortField->property("text").toString(), QString("17891"));
         portField->setProperty("text", "17999");
         QMetaObject::invokeMethod(portField, "editingFinished");
         QCOMPARE(backend.configuredProxyPort(), 17999);
-        socksPortField->setProperty("text", "18001");
-        QMetaObject::invokeMethod(socksPortField, "editingFinished");
-        QCOMPARE(backend.configuredSocksPort(), 18001);
         QTRY_COMPARE(item(window->contentItem(), "proxyAddressLabel")->property("text").toString(),
                      QString("127.0.0.1:17999"));
-        QTRY_COMPARE(item(window->contentItem(), "socksAddressLabel")->property("text").toString(),
-                     QString("127.0.0.1:18001"));
+        QTRY_COMPARE(item(window->contentItem(), "connectionProxyAddress")->property("text").toString(),
+                     QString("127.0.0.1:17999"));
         portField->setProperty("text", "17890");
         QMetaObject::invokeMethod(portField, "editingFinished");
-        socksPortField->setProperty("text", "17891");
-        QMetaObject::invokeMethod(socksPortField, "editingFinished");
         auto *quicSwitch = item(window->contentItem(), "blockQuicSwitch");
         auto *ipv6Switch = item(window->contentItem(), "blockIpv6Switch");
         QVERIFY(quicSwitch && ipv6Switch);
@@ -2829,13 +2860,13 @@ private slots:
         QMetaObject::invokeMethod(item(window->contentItem(), "connectionBackButton"), "clicked");
         QTRY_VERIFY(settings->property("opened").toBool());
 
-        // Routing: per-app modes and bypass list.
+        // Routing: bypass list only; per-app selection is gone.
         QMetaObject::invokeMethod(item(settingsContent, "settings_routing"), "clicked");
         QTRY_VERIFY(item(window->contentItem(), "routingPage")->isVisible());
-        QVERIFY(item(window->contentItem(), "routingMode_off"));
-        QVERIFY(item(window->contentItem(), "routingMode_only"));
-        QVERIFY(item(window->contentItem(), "routingMode_exclude"));
-        QVERIFY(item(window->contentItem(), "chooseAppsButton"));
+        QVERIFY(!item(window->contentItem(), "routingMode_off"));
+        QVERIFY(!item(window->contentItem(), "routingMode_only"));
+        QVERIFY(!item(window->contentItem(), "routingMode_exclude"));
+        QVERIFY(!item(window->contentItem(), "chooseAppsButton"));
         auto *bypassField = item(window->contentItem(), "bypassField");
         auto *applyBypass = item(window->contentItem(), "applyBypassButton");
         auto *clearBypass = item(window->contentItem(), "clearBypassButton");
@@ -2909,8 +2940,7 @@ private slots:
         QVERIFY(item(window->contentItem(), "copyProxyButton"));
         QCOMPARE(item(window->contentItem(), "proxyAddressLabel")->property("text").toString(),
                  QString("127.0.0.1:17890"));
-        QCOMPARE(item(window->contentItem(), "socksAddressLabel")->property("text").toString(),
-                 QString("127.0.0.1:17891"));
+        QVERIFY(!item(window->contentItem(), "socksAddressLabel"));
         QVERIFY(item(window->contentItem(), "resetTrafficButton"));
         QMetaObject::invokeMethod(item(window->contentItem(), "dataBackButton"), "clicked");
         QTRY_VERIFY(settings->property("opened").toBool());
@@ -2965,38 +2995,21 @@ private slots:
         QMetaObject::invokeMethod(done, "clicked");
         QTRY_VERIFY(!settings->property("opened").toBool());
 
-        // App picker opens from the home segment, shows cached apps instantly,
-        // filters, selects and confirms.
-        auto *onlySegment = item(window->contentItem(), "segment_only");
-        QVERIFY(onlySegment);
-        QMetaObject::invokeMethod(onlySegment, "clicked");
-        auto *appPicker = item(window->contentItem(), "appPicker");
-        QVERIFY(appPicker);
-        QTRY_VERIFY(appPicker->isVisible());
-        QTRY_VERIFY_WITH_TIMEOUT(!backend.appsLoading(), 5000);
-        QVERIFY(!backend.installedApps().isEmpty());
-        const QString appId = backend.installedApps().first().toMap().value("id").toString();
-        QVERIFY(!appId.isEmpty());
-        QTRY_VERIFY(item(window->contentItem(), "app_" + appId) != nullptr);
-        auto *appSearch = item(window->contentItem(), "appSearch");
-        QVERIFY(appSearch);
-        appSearch->setProperty("text", "zzzzzz");
-        auto *noAppsLabel = item(window->contentItem(), "appPickerEmptyLabel");
-        Q_UNUSED(noAppsLabel);
-        appSearch->setProperty("text", "");
-        QTRY_VERIFY(item(window->contentItem(), "app_" + appId) != nullptr);
-        auto *appRow = item(window->contentItem(), "app_" + appId);
-        QMetaObject::invokeMethod(appRow, "clicked");
-        auto *selectedCount = item(window->contentItem(), "appSelectedCount");
-        QVERIFY(selectedCount);
-        QTRY_VERIFY(selectedCount->property("text").toString().contains("1"));
-        auto *confirmApps = item(window->contentItem(), "appPickerConfirmButton");
-        QVERIFY(confirmApps);
-        QMetaObject::invokeMethod(confirmApps, "clicked");
-        QTRY_COMPARE(backend.perAppMode(), QString("only"));
-        QVERIFY(backend.perAppPackages().contains(appId));
-        QTRY_VERIFY(!appPicker->isVisible());
-        backend.setPerAppMode("off");
+        // The home segment switches between exactly the three connection modes.
+        QVERIFY(!item(window->contentItem(), "segment_off"));
+        QVERIFY(!item(window->contentItem(), "segment_only"));
+        QVERIFY(!item(window->contentItem(), "segment_exclude"));
+        QVERIFY(!item(window->contentItem(), "appPicker"));
+        auto *systemSegment = item(window->contentItem(), "segment_system-proxy");
+        auto *proxySegment = item(window->contentItem(), "segment_proxy");
+        auto *tunSegment = item(window->contentItem(), "segment_tun");
+        QVERIFY(systemSegment && proxySegment && tunSegment);
+        QMetaObject::invokeMethod(proxySegment, "clicked");
+        QTRY_COMPARE(backend.connectionMethod(), QString("proxy"));
+        QMetaObject::invokeMethod(systemSegment, "clicked");
+        QTRY_COMPARE(backend.connectionMethod(), QString("system-proxy"));
+        QMetaObject::invokeMethod(proxySegment, "clicked");
+        QTRY_COMPARE(backend.connectionMethod(), QString("proxy"));
 
         // Connection error page and truthful-state note.
         QMetaObject::invokeMethod(window, "openErrorPage");

@@ -42,9 +42,8 @@ class Backend : public QObject {
     Q_PROPERTY(int exitLatencyMs READ exitLatencyMs NOTIFY statusChanged)
     Q_PROPERTY(bool ipChecking READ ipChecking NOTIFY statusChanged)
     Q_PROPERTY(QString localProxyAddress READ localProxyAddress NOTIFY statusChanged)
-    Q_PROPERTY(QString localSocksAddress READ localSocksAddress NOTIFY statusChanged)
     Q_PROPERTY(int activeProxyPort READ activeProxyPort NOTIFY statusChanged)
-    Q_PROPERTY(int activeSocksPort READ activeSocksPort NOTIFY statusChanged)
+    Q_PROPERTY(QString proxyInbound READ proxyInbound NOTIFY settingsChanged)
     Q_PROPERTY(QString engineLog READ engineLog NOTIFY logChanged)
     Q_PROPERTY(QString currentSpeedText READ currentSpeedText NOTIFY trafficChanged)
     Q_PROPERTY(QString sessionTrafficText READ sessionTrafficText NOTIFY trafficChanged)
@@ -68,14 +67,11 @@ class Backend : public QObject {
     Q_PROPERTY(QVariantList quickCountries READ quickCountries NOTIFY countriesChanged)
     Q_PROPERTY(bool countryPingRunning READ countryPingRunning NOTIFY countryPingsChanged)
     Q_PROPERTY(QVariantMap countryPings READ countryPings NOTIFY countryPingsChanged)
-    Q_PROPERTY(bool appsLoading READ appsLoading NOTIFY appsChanged)
-    Q_PROPERTY(QVariantList installedApps READ installedApps NOTIFY appsChanged)
 
     Q_PROPERTY(QString mode READ mode NOTIFY settingsChanged)
     Q_PROPERTY(QString connectionMethod READ connectionMethod NOTIFY settingsChanged)
     Q_PROPERTY(bool useSystemProxy READ useSystemProxy NOTIFY settingsChanged)
     Q_PROPERTY(int configuredProxyPort READ configuredProxyPort NOTIFY settingsChanged)
-    Q_PROPERTY(int configuredSocksPort READ configuredSocksPort NOTIFY settingsChanged)
     Q_PROPERTY(QString singBoxPath READ singBoxPath NOTIFY settingsChanged)
     Q_PROPERTY(bool singBoxAvailable READ singBoxAvailable NOTIFY settingsChanged)
     Q_PROPERTY(QString singBoxStatus READ singBoxStatus NOTIFY settingsChanged)
@@ -103,8 +99,6 @@ class Backend : public QObject {
     Q_PROPERTY(bool warpEnabled READ warpEnabled NOTIFY settingsChanged)
     Q_PROPERTY(bool warpAuto READ warpAuto NOTIFY settingsChanged)
     Q_PROPERTY(bool warpCaptcha READ warpCaptcha NOTIFY settingsChanged)
-    Q_PROPERTY(QString perAppMode READ perAppMode NOTIFY settingsChanged)
-    Q_PROPERTY(QStringList perAppPackages READ perAppPackages NOTIFY settingsChanged)
     Q_PROPERTY(bool humanCheckAvailable READ humanCheckAvailable CONSTANT)
     Q_PROPERTY(bool nativeHumanCheck READ nativeHumanCheck CONSTANT)
     Q_PROPERTY(QString humanCheckError READ humanCheckError NOTIFY humanCheckErrorChanged)
@@ -148,9 +142,7 @@ public:
     int exitLatencyMs() const { return m_exitLatencyMs; }
     bool ipChecking() const { return m_ipChecking; }
     QString localProxyAddress() const;
-    QString localSocksAddress() const;
     int activeProxyPort() const { return m_activeProxyPort; }
-    int activeSocksPort() const { return m_activeSocksPort; }
     QString engineLog() const { return m_engine.logTail(); }
     QString currentSpeedText() const;
     QString sessionTrafficText() const;
@@ -174,14 +166,12 @@ public:
     QVariantList quickCountries() const;
     bool countryPingRunning() const { return m_pingRunning; }
     QVariantMap countryPings() const { return m_countryPings; }
-    bool appsLoading() const { return m_appsLoading; }
-    QVariantList installedApps() const { return m_installedApps; }
 
     QString mode() const { return m_mode; }
     QString connectionMethod() const;
     bool useSystemProxy() const { return m_useSystemProxy; }
     int configuredProxyPort() const { return m_configuredPort; }
-    int configuredSocksPort() const { return m_configuredSocksPort; }
+    QString proxyInbound() const { return m_proxyInbound; }
     QString singBoxPath() const { return m_singBoxPath; }
     bool singBoxAvailable() const { return m_singBoxAvailable; }
     QString singBoxStatus() const;
@@ -209,8 +199,6 @@ public:
     bool warpEnabled() const { return m_warpEnabled; }
     bool warpAuto() const { return m_warpAuto; }
     bool warpCaptcha() const { return m_warpCaptcha; }
-    QString perAppMode() const { return m_perAppMode; }
-    QStringList perAppPackages() const { return m_perAppPackages; }
     bool humanCheckAvailable() const {
 #if defined(ZONEBLADE_HAVE_WEBENGINE) || defined(ZONEBLADE_HAVE_WEBVIEW2)
         return true;
@@ -256,7 +244,7 @@ public:
     Q_INVOKABLE void setMode(const QString &newMode);
     Q_INVOKABLE void setUseSystemProxy(bool enabled);
     Q_INVOKABLE void setConfiguredProxyPort(int port);
-    Q_INVOKABLE void setConfiguredSocksPort(int port);
+    Q_INVOKABLE void setProxyInbound(const QString &inbound);
     Q_INVOKABLE void setSingBoxPath(const QString &path);
     Q_INVOKABLE void setUpstreamProxy(const QString &url);
     Q_INVOKABLE void setAutoConnect(bool enabled);
@@ -276,9 +264,6 @@ public:
     Q_INVOKABLE void setWarpEnabled(bool enabled);
     Q_INVOKABLE void setWarpAuto(bool enabled);
     Q_INVOKABLE void setWarpCaptcha(bool enabled);
-    Q_INVOKABLE void setPerAppMode(const QString &mode);
-    Q_INVOKABLE void setPerAppPackages(const QStringList &packages);
-    Q_INVOKABLE void refreshInstalledApps();
     Q_INVOKABLE void startCountryPingTest();
     Q_INVOKABLE void stopCountryPingTest();
     Q_INVOKABLE void resetTrafficStats();
@@ -305,7 +290,6 @@ signals:
     void linkChanged();
     void countriesChanged();
     void countryPingsChanged();
-    void appsChanged();
     void settingsChanged();
     void deviceStatusChanged();
     void logChanged();
@@ -344,7 +328,7 @@ private:
     void startEngine();
     bool writeEngineConfig();
     bool writeFile(const QString &path, const QByteArray &data, bool privateFile);
-    bool pickPorts(int &httpPort, int &socksPort, int &apiPort);
+    bool pickPorts(int &proxyPort, int &apiPort);
     void startTrafficMonitor();
     void stopTrafficMonitor();
     void pollTraffic();
@@ -356,8 +340,6 @@ private:
     void disableSystemProxy();
     void requestExitCheck(quint64 seq);
     QString registrationLabel() const;
-    void loadAppsCache();
-    void setInstalledApps(const QVariantList &apps);
     void pumpPingQueue();
     void finishPingSocket(QTcpSocket *socket, const QString &code, qint64 startedMs, bool ok);
     void clearPingState();
@@ -382,9 +364,6 @@ private:
     QStringList m_pingQueue;
     QVariantMap m_countryPings;
     bool m_pingRunning = false;
-    bool m_appsLoading = false;
-    bool m_appsScanStarted = false;
-    QVariantList m_installedApps;
 
     zb::Session m_session;
     zb::DeviceStatus m_status;
@@ -399,7 +378,7 @@ private:
     QString m_country = "GB";
     QString m_mode = "proxy";
     int m_configuredPort = 17890;
-    int m_configuredSocksPort = 17891;
+    QString m_proxyInbound = "mixed";
     bool m_useSystemProxy = false;
     QString m_configuredSingBox;
     QString m_upstreamProxy;
@@ -420,8 +399,6 @@ private:
     bool m_warpEnabled = false;
     bool m_warpAuto = false;
     bool m_warpCaptcha = false;
-    QString m_perAppMode = "off";
-    QStringList m_perAppPackages;
     QString m_singBoxPath;
     bool m_singBoxAvailable = false;
     int m_reconnectAttempts = 0;
@@ -439,7 +416,6 @@ private:
     QString m_humanCheckError;
 
     int m_activeProxyPort = 0;
-    int m_activeSocksPort = 0;
     int m_activeApiPort = 0;
     QString m_apiSecret;
     QString m_configPath;

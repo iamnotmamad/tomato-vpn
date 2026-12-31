@@ -17,10 +17,6 @@ import java.util.concurrent.Executors
 
 private const val TAG = "TomatoVPN"
 
-const val PER_APP_OFF = "off"
-const val PER_APP_ONLY = "only"
-const val PER_APP_EXCLUDE = "exclude"
-
 class ApiException(val status: Int, message: String) : Exception(message)
 
 data class Session(
@@ -197,32 +193,6 @@ class SessionStore(context: Context) {
             prefs.edit().putString("bypassList", value).apply()
         }
 
-    /** Per-app VPN mode: "off" (all apps), "only" (selected apps use VPN) or "exclude" (selected apps bypass VPN). */
-    var perAppMode: String
-        get() {
-            val saved = prefs.getString("perAppMode", PER_APP_OFF) ?: PER_APP_OFF
-            return if (saved == PER_APP_ONLY || saved == PER_APP_EXCLUDE) saved else PER_APP_OFF
-        }
-        set(value) {
-            val mode = if (value == PER_APP_ONLY || value == PER_APP_EXCLUDE) value else PER_APP_OFF
-            prefs.edit().putString("perAppMode", mode).apply()
-        }
-
-    /** Package names selected for per-app VPN include/exclude rules. */
-    var perAppPackages: Set<String>
-        get() {
-            val saved = prefs.getStringSet("perAppPackages", emptySet()) ?: emptySet()
-            return saved.filterTo(LinkedHashSet()) { it.isNotBlank() }
-        }
-        set(value) {
-            val clean = value.filterTo(HashSet()) { it.isNotBlank() }
-            prefs.edit().putStringSet("perAppPackages", clean).apply()
-        }
-
-    var showPremiumCountries: Boolean
-        get() = prefs.getBoolean("showPremiumCountries", false)
-        set(value) { prefs.edit().putBoolean("showPremiumCountries", value).apply() }
-
     var autoCountry: Boolean
         get() = prefs.getBoolean("autoCountry", false)
         set(value) { prefs.edit().putBoolean("autoCountry", value).apply() }
@@ -353,9 +323,6 @@ class SessionStore(context: Context) {
             .putBoolean("blockQuic", false)
             .putBoolean("blockIpv6", false)
             .putString("bypassList", "")
-            .putString("perAppMode", PER_APP_OFF)
-            .putStringSet("perAppPackages", emptySet())
-            .putBoolean("showPremiumCountries", false)
             .putBoolean("autoCountry", false)
             .putBoolean("autoConnect", false)
             .putBoolean("pingOnOpen", true)

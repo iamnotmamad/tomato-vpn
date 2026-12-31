@@ -40,151 +40,6 @@ QString timeLabel(qint64 ms) {
     return QDateTime::fromMSecsSinceEpoch(ms).toLocalTime().toString(QStringLiteral("HH:mm"));
 }
 
-QString desktopIconUrl(const QString &iconName) {
-    const QString icon = iconName.trimmed();
-    if (icon.isEmpty())
-        return {};
-    if (icon.startsWith(QLatin1Char('/')))
-        return QFileInfo::exists(icon) ? QUrl::fromLocalFile(icon).toString() : QString();
-    if (icon.contains(QLatin1Char('/')) && !icon.startsWith(QLatin1Char('/'))) {
-        const QStringList roots{QDir::homePath() + "/.local/share/icons",
-                                QStringLiteral("/usr/share/icons"),
-                                QStringLiteral("/usr/share/pixmaps"),
-                                QStringLiteral("/var/lib/flatpak/exports/share/icons"),
-                                QDir::homePath() + "/.local/share/flatpak/exports/share/icons",
-                                QStringLiteral("/var/lib/snapd/desktop/icons")};
-        for (const QString &root : roots) {
-            const QString candidate = root + "/" + icon;
-            if (QFileInfo::exists(candidate))
-                return QUrl::fromLocalFile(QFileInfo(candidate).absoluteFilePath()).toString();
-        }
-        return {};
-    }
-    QStringList candidates;
-    const QStringList relRoots{
-        QStringLiteral("hicolor/scalable/apps"),
-        QStringLiteral("hicolor/128x128/apps"),
-        QStringLiteral("hicolor/64x64/apps"),
-        QStringLiteral("hicolor/48x48/apps"),
-        QStringLiteral("hicolor/32x32/apps"),
-        QStringLiteral("Adwaita/scalable/apps"),
-        QStringLiteral("Adwaita/48x48/apps"),
-    };
-    const QStringList roots{QDir::homePath() + "/.local/share/icons",
-                            QStringLiteral("/usr/share/icons"),
-                            QStringLiteral("/var/lib/flatpak/exports/share/icons"),
-                            QDir::homePath() + "/.local/share/flatpak/exports/share/icons",
-                            QStringLiteral("/var/lib/snapd/desktop/icons")};
-    const QStringList extensions{QStringLiteral("svg"), QStringLiteral("png"), QStringLiteral("xpm")};
-    for (const QString &root : roots) {
-        for (const QString &rel : relRoots) {
-            for (const QString &ext : extensions)
-                candidates << root + "/" + rel + "/" + icon + "." + ext;
-        }
-    }
-    for (const QString &root : {QStringLiteral("/usr/share/pixmaps"),
-                                QDir::homePath() + "/.local/share/pixmaps"}) {
-        for (const QString &ext : extensions)
-            candidates << root + "/" + icon + "." + ext;
-    }
-    for (const QString &candidate : candidates) {
-        if (QFileInfo::exists(candidate))
-            return QUrl::fromLocalFile(QFileInfo(candidate).absoluteFilePath()).toString();
-    }
-    return {};
-}
-
-QVariantList scanInstalledApps() {
-    QStringList directories;
-    const QString dataHome = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
-    if (!dataHome.isEmpty())
-        directories << dataHome + "/applications";
-    const QStringList standard = QStandardPaths::standardLocations(QStandardPaths::ApplicationsLocation);
-    directories << standard;
-    const QString dataDirs = qEnvironmentVariable("XDG_DATA_DIRS", QStringLiteral("/usr/local/share:/usr/share"));
-    for (const QString &entry : dataDirs.split(QLatin1Char(':'), Qt::SkipEmptyParts)) {
-        const QString dir = entry + "/applications";
-        if (!directories.contains(dir))
-            directories << dir;
-    }
-    for (const QString &dir : {QStringLiteral("/var/lib/flatpak/exports/share/applications"),
-                               QDir::homePath() + "/.local/share/flatpak/exports/share/applications",
-                               QStringLiteral("/var/lib/snapd/desktop/applications")}) {
-        if (!directories.contains(dir))
-            directories << dir;
-    }
-    directories.removeDuplicates();
-
-    QHash<QString, QVariantMap> byId;
-    for (const QString &directory : directories) {
-        QDir dir(directory);
-        if (!dir.exists())
-            continue;
-        const QFileInfoList files = dir.entryInfoList({QStringLiteral("*.desktop")}, QDir::Files);
-        for (const QFileInfo &info : files) {
-            const QString id = info.completeBaseName();
-            if (id.isEmpty() || byId.contains(id))
-                continue;
-            QFile file(info.absoluteFilePath());
-            if (!file.open(QIODevice::ReadOnly))
-                continue;
-            QTextStream stream(&file);
-            bool inEntry = false;
-            bool typeApplication = false;
-            bool hidden = false;
-            bool noDisplay = false;
-            QString name;
-            QString icon;
-            while (!stream.atEnd()) {
-                const QString line = stream.readLine().trimmed();
-                if (line.startsWith(QLatin1Char('['))) {
-                    if (line == QLatin1String("[Desktop Entry]"))
-                        inEntry = true;
-                    else if (inEntry)
-                        break;
-                    continue;
-                }
-                if (!inEntry || line.isEmpty() || line.startsWith(QLatin1Char('#')))
-                    continue;
-                const int eq = line.indexOf(QLatin1Char('='));
-                if (eq <= 0)
-                    continue;
-                const QString key = line.left(eq).trimmed();
-                const QString value = line.mid(eq + 1).trimmed();
-                if (key == QLatin1String("Type"))
-                    typeApplication = value == QLatin1String("Application");
-                else if (key == QLatin1String("Name") && name.isEmpty())
-                    name = value;
-                else if (key == QLatin1String("Icon"))
-                    icon = value;
-                else if (key == QLatin1String("NoDisplay"))
-                    noDisplay = value.compare(QLatin1String("true"), Qt::CaseInsensitive) == 0;
-                else if (key == QLatin1String("Hidden"))
-                    hidden = value.compare(QLatin1String("true"), Qt::CaseInsensitive) == 0;
-            }
-            if (!typeApplication || hidden || noDisplay || name.trimmed().isEmpty())
-                continue;
-            QVariantMap app;
-            app.insert("id", id);
-            app.insert("package", id);
-            app.insert("name", name.trimmed());
-            app.insert("icon", icon);
-            app.insert("iconUrl", desktopIconUrl(icon));
-            byId.insert(id, app);
-        }
-    }
-    QVariantList apps;
-    apps.reserve(byId.size());
-    for (const QVariantMap &app : byId)
-        apps.append(app);
-    std::sort(apps.begin(), apps.end(), [](const QVariant &a, const QVariant &b) {
-        return a.toMap().value("name").toString().compare(b.toMap().value("name").toString(),
-                                                          Qt::CaseInsensitive) < 0;
-    });
-    return apps;
-}
-
-
 QString countryCity(const QString &code) {
     static const QHash<QString, QString> cities{
     {"AD", "Andorra"}, {"AE", "Dubai"}, {"AF", "Kabul"}, {"AG", "Antigua"},
@@ -253,7 +108,6 @@ Backend::Backend(const QString &dataDirectory, QObject *parent) : QObject(parent
     m_pidPath = m_dataDir + "/sing-box.pid";
     m_systemProxyMarkerPath = m_dataDir + "/system-proxy.active";
     m_updates.setDownloadDirectory(m_dataDir + "/updates");
-    loadAppsCache();
     connect(&m_updates, &UpdateManager::changed, this, &Backend::updateChanged);
 
     if (qEnvironmentVariableIsSet("ZONEBLADE_API_BASE"))
@@ -382,17 +236,17 @@ void Backend::loadSettings() {
     m_country = zb::allCountries().contains(country) ? country : "GB";
     const QString mode = settings.value("mode", "proxy").toString();
     m_mode = (mode == "tun") ? "tun" : "proxy";
-    const int port = settings.value("proxyPort", 17890).toInt();
+    // Older builds stored separate HTTP and SOCKS5 ports. They now share one
+    // listener, so keep the HTTP/proxy port (or the old SOCKS5 one when that is
+    // all a legacy settings file has).
+    const bool hasProxyPort = settings.contains("proxyPort");
+    const int fallbackPort = hasProxyPort ? 17890 : settings.value("socksPort", 17890).toInt();
+    const int port = settings.value("proxyPort", fallbackPort).toInt();
     m_configuredPort = (port >= 1024 && port <= 65535) ? port : 17890;
-    // Older builds had one mixed port. Migrate by placing SOCKS5 beside it.
-    const int socksPort = settings.value("socksPort", 0).toInt();
-    if (socksPort >= 1024 && socksPort <= 65535 && socksPort != m_configuredPort) {
-        m_configuredSocksPort = socksPort;
-    } else {
-        m_configuredSocksPort = m_configuredPort < 65535 ? m_configuredPort + 1 : m_configuredPort - 1;
-        if (m_configuredSocksPort == m_configuredPort)
-            m_configuredSocksPort = m_configuredPort == 17890 ? 17891 : 17890;
-    }
+    const QString inbound = settings.value("proxyInbound", "mixed").toString().trimmed().toLower();
+    m_proxyInbound = QStringList{"http", "socks5", "mixed"}.contains(inbound)
+                         ? inbound
+                         : QStringLiteral("mixed");
     m_useSystemProxy = settings.value("useSystemProxy", true).toBool();
     m_configuredSingBox = settings.value("singBoxPath", QString()).toString();
     m_upstreamProxy = settings.value("upstreamProxy", QString()).toString().trimmed();
@@ -429,15 +283,6 @@ void Backend::loadSettings() {
     m_warpEnabled = settings.value("warpEnabled", false).toBool();
     m_warpAuto = settings.value("warpAuto", false).toBool();
     m_warpCaptcha = settings.value("warpCaptcha", false).toBool();
-    const QString perApp = settings.value("perAppMode", "off").toString().trimmed().toLower();
-    m_perAppMode = (perApp == "only" || perApp == "exclude") ? perApp : QStringLiteral("off");
-    m_perAppPackages.clear();
-    const QStringList storedPackages = settings.value("perAppPackages", QStringList()).toStringList();
-    for (const QString &raw : storedPackages) {
-        const QString id = raw.trimmed();
-        if (!id.isEmpty() && !m_perAppPackages.contains(id))
-            m_perAppPackages << id;
-    }
 }
 
 void Backend::saveSettings() {
@@ -445,8 +290,9 @@ void Backend::saveSettings() {
     settings.setValue("country", m_country);
     settings.setValue("mode", m_mode);
     settings.setValue("proxyPort", m_configuredPort);
-    settings.setValue("socksPort", m_configuredSocksPort);
+    settings.setValue("proxyInbound", m_proxyInbound);
     settings.setValue("useSystemProxy", m_useSystemProxy);
+    settings.remove("socksPort");
     settings.setValue("singBoxPath", m_configuredSingBox);
     settings.setValue("upstreamProxy", m_upstreamProxy);
     settings.setValue("autoConnect", m_autoConnect);
@@ -466,8 +312,8 @@ void Backend::saveSettings() {
     settings.setValue("warpEnabled", m_warpEnabled);
     settings.setValue("warpAuto", m_warpAuto);
     settings.setValue("warpCaptcha", m_warpCaptcha);
-    settings.setValue("perAppMode", m_perAppMode);
-    settings.setValue("perAppPackages", m_perAppPackages);
+    settings.remove("perAppMode");
+    settings.remove("perAppPackages");
     settings.sync();
 }
 
@@ -805,93 +651,6 @@ void Backend::setWarpCaptcha(bool enabled) {
     emit settingsChanged();
 }
 
-void Backend::setPerAppMode(const QString &mode) {
-    const QString normalized = mode.trimmed().toLower();
-    const QString next = (normalized == "only" || normalized == "exclude")
-                             ? normalized
-                             : QStringLiteral("off");
-    if (next == m_perAppMode)
-        return;
-    m_perAppMode = next;
-    saveSettings();
-    emit settingsChanged();
-}
-
-void Backend::setPerAppPackages(const QStringList &packages) {
-    QStringList cleaned;
-    for (const QString &raw : packages) {
-        const QString id = raw.trimmed();
-        if (!id.isEmpty() && !cleaned.contains(id))
-            cleaned << id;
-    }
-    if (cleaned == m_perAppPackages)
-        return;
-    m_perAppPackages = cleaned;
-    saveSettings();
-    emit settingsChanged();
-}
-
-void Backend::loadAppsCache() {
-    QFile file(m_dataDir + "/apps.json");
-    if (!file.open(QIODevice::ReadOnly))
-        return;
-    const QJsonDocument document = QJsonDocument::fromJson(file.readAll());
-    if (!document.isArray())
-        return;
-    QVariantList apps;
-    for (const QJsonValue &value : document.array()) {
-        if (!value.isObject())
-            continue;
-        const QJsonObject object = value.toObject();
-        const QString id = object.value("id").toString();
-        const QString name = object.value("name").toString();
-        if (id.isEmpty() || name.isEmpty())
-            continue;
-        QVariantMap app;
-        app.insert("id", id);
-        app.insert("package", id);
-        app.insert("name", name);
-        app.insert("icon", object.value("icon").toString());
-        app.insert("iconUrl", object.value("iconUrl").toString());
-        apps.append(app);
-    }
-    if (!apps.isEmpty()) {
-        m_installedApps = apps;
-        emit appsChanged();
-    }
-}
-
-void Backend::setInstalledApps(const QVariantList &apps) {
-    m_installedApps = apps;
-    QJsonArray array;
-    for (const QVariant &entry : apps) {
-        const QVariantMap app = entry.toMap();
-        array.append(QJsonObject{
-            {"id", app.value("id").toString()},
-            {"name", app.value("name").toString()},
-            {"icon", app.value("icon").toString()},
-            {"iconUrl", app.value("iconUrl").toString()},
-        });
-    }
-    writeFile(m_dataDir + "/apps.json", QJsonDocument(array).toJson(QJsonDocument::Compact), false);
-    emit appsChanged();
-}
-
-void Backend::refreshInstalledApps() {
-    if (m_appsLoading)
-        return;
-    m_appsLoading = true;
-    emit appsChanged();
-    QTimer::singleShot(0, this, [this] {
-        const QVariantList scanned = scanInstalledApps();
-        m_appsLoading = false;
-        if (!scanned.isEmpty() || m_installedApps.isEmpty())
-            setInstalledApps(scanned);
-        else
-            emit appsChanged();
-    });
-}
-
 void Backend::startCountryPingTest() {
     clearPingState();
     m_countryPings.clear();
@@ -1056,7 +815,7 @@ void Backend::setCountry(const QString &code) {
     if (!zb::allCountries().contains(cc) || cc == m_country)
         return;
     if (!m_session.isPremium() && !zb::freeCountries().contains(cc)) {
-        setError(tr("%1 is not available on your current plan.").arg(zb::countryName(cc)));
+        setError(tr("%1 is not available.").arg(zb::countryName(cc)));
         return;
     }
     setError(QString());
@@ -1098,9 +857,9 @@ void Backend::setUseSystemProxy(bool enabled) {
 }
 
 void Backend::setConfiguredProxyPort(int port) {
-    if (port < 1024 || port > 65535 || port == m_configuredPort || port == m_configuredSocksPort)
+    if (port < 1024 || port > 65535 || port == m_configuredPort)
         return;
-    const bool wasConnected = connected();
+    const bool wasConnected = connected() || connecting();
     if (connected() || connecting())
         disconnectVpn();
     m_configuredPort = port;
@@ -1110,13 +869,15 @@ void Backend::setConfiguredProxyPort(int port) {
         QTimer::singleShot(300, this, &Backend::connectVpn);
 }
 
-void Backend::setConfiguredSocksPort(int port) {
-    if (port < 1024 || port > 65535 || port == m_configuredSocksPort || port == m_configuredPort)
+void Backend::setProxyInbound(const QString &inbound) {
+    const QString normalized = inbound.trimmed().toLower();
+    if (!QStringList{"http", "socks5", "mixed"}.contains(normalized)
+        || normalized == m_proxyInbound)
         return;
-    const bool wasConnected = connected();
-    if (connected() || connecting())
+    const bool wasConnected = connected() || connecting();
+    if (wasConnected)
         disconnectVpn();
-    m_configuredSocksPort = port;
+    m_proxyInbound = normalized;
     saveSettings();
     emit settingsChanged();
     if (wasConnected)
@@ -1710,10 +1471,6 @@ QString Backend::localProxyAddress() const {
     return m_activeProxyPort > 0 ? QStringLiteral("127.0.0.1:%1").arg(m_activeProxyPort) : QString();
 }
 
-QString Backend::localSocksAddress() const {
-    return m_activeSocksPort > 0 ? QStringLiteral("127.0.0.1:%1").arg(m_activeSocksPort) : QString();
-}
-
 QString Backend::currentSpeedText() const {
     return zb::formatBytes(qRound64(m_currentSpeed)) + QStringLiteral("/s");
 }
@@ -1886,14 +1643,14 @@ bool Backend::writeEngineConfig() {
         }
     }
     const QJsonObject config = zb::buildSingBoxConfig(m_mode, m_session, m_country, m_activeProxyPort,
-                                                       m_activeSocksPort, m_activeApiPort, m_apiSecret, options);
+                                                       m_proxyInbound, m_activeApiPort, m_apiSecret, options);
     const bool ok = writeFile(m_configPath, QJsonDocument(config).toJson(QJsonDocument::Indented), true);
     if (!ok)
         setError(tr("Could not write the sing-box config at %1.").arg(m_configPath));
     return ok;
 }
 
-bool Backend::pickPorts(int &httpPort, int &socksPort, int &apiPort) {
+bool Backend::pickPorts(int &proxyPort, int &apiPort) {
     auto freeOn = [](int port) {
         QTcpServer probe;
         if (!probe.listen(QHostAddress::LocalHost, static_cast<quint16>(port))) {
@@ -1903,9 +1660,9 @@ bool Backend::pickPorts(int &httpPort, int &socksPort, int &apiPort) {
         probe.close();
         return true;
     };
-    auto near = [&](int preferred, int avoidA, int avoidB) {
+    auto near = [&](int preferred) {
         auto usable = [&](int port) {
-            return port >= 1024 && port <= 65535 && port != avoidA && port != avoidB && freeOn(port);
+            return port >= 1024 && port <= 65535 && freeOn(port);
         };
         for (int port = preferred; port <= preferred + 20 && port <= 65535; ++port)
             if (usable(port))
@@ -1915,20 +1672,14 @@ bool Backend::pickPorts(int &httpPort, int &socksPort, int &apiPort) {
                 return port;
         return 0;
     };
-    httpPort = 0;
-    socksPort = 0;
+    proxyPort = 0;
     apiPort = 0;
     if (m_mode == "proxy") {
-        httpPort = near(m_configuredPort, 0, 0);
-        if (httpPort == 0)
+        proxyPort = near(m_configuredPort);
+        if (proxyPort == 0)
             return false;
-        socksPort = near(m_configuredSocksPort, httpPort, 0);
-        if (socksPort == 0) {
-            httpPort = 0;
-            return false;
-        }
     }
-    // TUN mode does not publish loopback proxy listeners, but sing-box still
+    // TUN mode does not publish a loopback proxy listener, but sing-box still
     // needs the Clash API on a free port distinct from any configured port.
     for (int attempt = 0; attempt < 20; ++attempt) {
         QTcpServer probe;
@@ -1936,12 +1687,12 @@ bool Backend::pickPorts(int &httpPort, int &socksPort, int &apiPort) {
             return false;
         const int candidate = probe.serverPort();
         probe.close();
-        if (candidate != httpPort && candidate != socksPort) {
+        if (candidate != proxyPort) {
             apiPort = candidate;
             break;
         }
     }
-    return apiPort > 0 && apiPort != httpPort && apiPort != socksPort;
+    return apiPort > 0 && apiPort != proxyPort;
 }
 
 void Backend::connectVpn() {
@@ -1987,14 +1738,13 @@ void Backend::startEngine() {
     }
     setError(QString());
     m_reloadOnEngineReady = false;
-    int httpPort = 0, socksPort = 0, apiPort = 0;
-    if (!pickPorts(httpPort, socksPort, apiPort)) {
-        setError(tr("No free local port is available. Choose other HTTP and SOCKS5 ports in Settings."));
+    int proxyPort = 0, apiPort = 0;
+    if (!pickPorts(proxyPort, apiPort)) {
+        setError(tr("No free local port is available. Choose another port in Settings."));
         setStatus("disconnected", tr("Not connected"));
         return;
     }
-    m_activeProxyPort = m_mode == "proxy" ? httpPort : 0;
-    m_activeSocksPort = m_mode == "proxy" ? socksPort : 0;
+    m_activeProxyPort = m_mode == "proxy" ? proxyPort : 0;
     m_activeApiPort = apiPort;
     m_tunHostCache.clear();
     m_apiSecret.clear();
@@ -2005,7 +1755,6 @@ void Backend::startEngine() {
     setStatus("connecting", tr("Connecting to %1…").arg(zb::countryName(m_country)));
     if (!writeEngineConfig()) {
         m_activeProxyPort = 0;
-        m_activeSocksPort = 0;
         m_activeApiPort = 0;
         setStatus("disconnected", tr("Not connected"));
         return;
@@ -2040,7 +1789,6 @@ void Backend::onEngineFailed(const QString &error) {
     m_exitCheckSeq++;
     m_ipChecking = false;
     m_activeProxyPort = 0;
-    m_activeSocksPort = 0;
     m_activeApiPort = 0;
     m_connectAfterRefresh = false;
     m_reloadOnEngineReady = false;
@@ -2072,20 +1820,20 @@ void Backend::onEngineFailed(const QString &error) {
 }
 
 void Backend::onSystemProxyFailed(const QString &error) {
-    setError(tr("Connected, but the system proxy could not be set: %1 Apps can use HTTP %2 or SOCKS5 %3 instead.")
+    setError(tr("Connected, but the system proxy could not be set: %1 Apps can use the local proxy at %2 instead.")
                  .arg(error.isEmpty() ? QStringLiteral("Unknown error.") : error,
-                      localProxyAddress(), localSocksAddress()));
+                      localProxyAddress()));
 }
 
 void Backend::enableSystemProxy() {
-    if (m_activeProxyPort <= 0 || m_activeSocksPort <= 0)
+    if (m_activeProxyPort <= 0)
         return;
     QString error;
-    if (SystemProxy::enable("127.0.0.1", m_activeProxyPort, m_activeSocksPort, &error)) {
+    if (SystemProxy::enable("127.0.0.1", m_activeProxyPort, m_proxyInbound, &error)) {
         m_systemProxyApplied = true;
         QFile marker(m_systemProxyMarkerPath);
         if (marker.open(QIODevice::WriteOnly | QIODevice::Truncate))
-            marker.write(QByteArray::number(m_activeProxyPort) + ' ' + QByteArray::number(m_activeSocksPort));
+            marker.write(QByteArray::number(m_activeProxyPort) + ' ' + m_proxyInbound.toUtf8());
         return;
     }
     m_systemProxyApplied = false;
@@ -2121,7 +1869,6 @@ void Backend::disconnectVpn() {
     if (wasActive)
         m_engine.stop();
     m_activeProxyPort = 0;
-    m_activeSocksPort = 0;
     m_activeApiPort = 0;
     m_exitIp.clear();
     m_exitCountry.clear();
@@ -2169,7 +1916,9 @@ void Backend::checkExitIp() {
             emit statusChanged();
             return;
         }
-        m_exitNam->setProxy(QNetworkProxy(QNetworkProxy::HttpProxy, "127.0.0.1",
+        const QNetworkProxy::ProxyType proxyType =
+            m_proxyInbound == "socks5" ? QNetworkProxy::Socks5Proxy : QNetworkProxy::HttpProxy;
+        m_exitNam->setProxy(QNetworkProxy(proxyType, "127.0.0.1",
                                           static_cast<quint16>(m_activeProxyPort)));
     } else {
         m_exitNam->setProxy(QNetworkProxy(QNetworkProxy::NoProxy));

@@ -16,11 +16,11 @@ authenticates to `https://api.zoneblade.com`, gets a device session, and sends t
 `CONNECT` with Basic auth (`<accessToken>:country-<CC>`). Both apps put a real data plane behind
 that:
 
-- **Desktop** drives the `sing-box` binary (1.12 or newer) in proxy, system-proxy or full-TUN mode and can chain it through an upstream VPN/proxy.
-- **Android** embeds `libbox` (sing-box 1.14.10) and runs it inside a `VpnService` TUN with the same exit list and VPN features.
+- **Desktop** drives the `sing-box` binary (1.12 or newer) in **System Proxy**, **Proxy Server** or **Tunnel** mode and can chain it through an upstream VPN/proxy.
+- **Android** embeds `libbox` (sing-box 1.14.10) and runs it inside a `VpnService` TUN (**Tunnel** mode) with the same exit list and VPN features.
 
-Neither app requires a Chrome/Chromium profile, browser storage or a linked account, and neither
-displays or enforces a usage limit.
+Neither app requires a Chrome/Chromium profile, browser storage or a linked account, neither shows
+sign-up or premium UI, and neither displays or enforces a usage limit.
 
 ## Screenshots
 
@@ -95,8 +95,8 @@ chmod +x TomatoVPN-<version>-linux-x64.AppImage
 ```
 
 The bundle is built on Ubuntu 22.04, so it needs glibc 2.35 or newer. `sing-box` and
-`libcronet.so` are found automatically next to the app. System proxy and Proxy server modes need
-no elevation; Full VPN (TUN) mode asks for authentication through `pkexec` (polkit). If FUSE is
+`libcronet.so` are found automatically next to the app. System Proxy and Proxy Server modes need
+no elevation; Tunnel mode asks for authentication through `pkexec` (polkit). If FUSE is
 unavailable, run the AppImage with `--appimage-extract-and-run`.
 
 ### Windows
@@ -109,8 +109,8 @@ Alternatively, extract `TomatoVPN-<version>-windows-x64.zip` and run `zoneblade.
 extracted folder, keeping all DLLs, `sing-box.exe` and `libcronet.dll` beside it.
 
 The embedded human check uses the system WebView2 runtime, which ships with Windows 11 and
-current Windows 10; if it is missing, install the Microsoft Edge WebView2 Runtime. Full VPN
-(TUN) mode triggers a UAC prompt.
+current Windows 10; if it is missing, install the Microsoft Edge WebView2 Runtime. Tunnel mode
+triggers a UAC prompt.
 
 ### Automatic updates
 
@@ -151,7 +151,7 @@ android/                 Android app (Kotlin, Gradle, VpnService + libbox)
   `sing-box.exe` beside `zoneblade.exe` or set its path in Settings. Release packages already bundle
   `sing-box` 1.14.12 with its `libcronet` runtime, and the app checks its own folder and `PATH`
   first.
-- Linux/macOS: `pkexec` for Full VPN (TUN) mode; Windows: UAC prompt
+- Linux/macOS: `pkexec` for Tunnel mode; Windows: UAC prompt
 
 ```bash
 ./bin/build
@@ -170,54 +170,54 @@ are in [`packaging/windows/README.md`](packaging/windows/README.md). The GitHub 
 
 Tests: `ZONEBLADE_SINGBOX=/path/to/sing-box ./bin/test` — without `ZONEBLADE_SINGBOX` the
 engine tests that need a real binary are skipped. The suite covers upstream URL parsing, bypass
-list parsing, 180-country Premium gating, feature configs (including `sing-box check`), live
+list parsing, free-country gating, feature configs (including `sing-box check`), live
 config reloads, three connection methods, auto-connect, own-device registration and sign-out,
 discarding of legacy browser-mirrored sessions (never reused), i18n catalogs and the QML UI
 (locations, settings, switches, shortcuts, responsive layout and the device card).
 
 ### Connection methods
 
-The main screen and Settings offer three methods:
+The main screen and Settings offer exactly three methods:
 
-- **System proxy (default)** — `sing-box` exposes two dedicated loopback listeners: an HTTP
-  proxy on `127.0.0.1:17890` and a SOCKS5 proxy on `127.0.0.1:17891` (both configurable in
-  Settings, and automatically moved to free ports if the configured ones are occupied). The
-  app points the desktop at them: HTTP/HTTPS use the HTTP listener, SOCKS/all_proxy use the
-  SOCKS5 listener, and GSettings, macOS network services and Windows WinINet receive both.
-  On Linux it updates GSettings (GNOME-family apps), the systemd user and D-Bus activation
-  environments (apps and services launched from launchers/terminals) and the Hyprland session
-  environment (keybindings and newly spawned apps), so it works on Hyprland/Omarchy as well as
-  GNOME. Restart apps that were already open to pick up the new environment. On macOS it
-  updates network services, on Windows the WinINet settings. It is cleared on disconnect and on
-  the next launch after a crash. No elevation needed.
-- **Proxy server** — the same HTTP and SOCKS5 listeners without touching OS settings, for apps
-  you configure manually (defaults `http://127.0.0.1:17890` and `socks5h://127.0.0.1:17891`;
-  the main screen shows both active addresses). Apps using HTTP proxy or SOCKS5 with remote DNS
-  (`socks5h://...`, "proxy DNS when using SOCKS5") work everywhere; SOCKS5 with local DNS
+- **System Proxy** — `sing-box` exposes one loopback listener on `127.0.0.1:17890` by default
+  (configurable in Settings and automatically moved to a free port if occupied). Its **Proxy
+  inbound** can be **HTTP**, **SOCKS5** or **Mixed (HTTP + SOCKS5)**, and the main screen shows
+  the active local address and port with a copy button. The app points the desktop at this
+  local listener through the system proxy settings: HTTP/HTTPS use an HTTP or Mixed inbound,
+  SOCKS/all_proxy use a SOCKS5 or Mixed inbound, and unsupported schemes are cleared. On Linux
+  it updates GSettings (GNOME-family apps), the systemd user and D-Bus activation environments
+  (apps and services launched from launchers/terminals) and the Hyprland session environment
+  (keybindings and newly spawned apps), so it works on Hyprland/Omarchy as well as GNOME.
+  Restart apps that were already open to pick up the new environment. On macOS it updates
+  network services, on Windows the WinINet settings. It is cleared on disconnect and on the
+  next launch after a crash. No elevation needed.
+- **Proxy Server** — the same single local listener without touching OS settings, for apps you
+  configure manually. Choose HTTP, SOCKS5 or Mixed (HTTP + SOCKS5) as **Proxy inbound**; the main
+  screen shows the copyable local address and port. Apps using HTTP proxy or SOCKS5 with remote
+  DNS (`socks5h://...`, "proxy DNS when using SOCKS5") work everywhere; SOCKS5 with local DNS
   resolves through the system resolver, which can return fake IPs when another VPN TUN is active
-  at the same time — prefer the HTTP proxy or remote DNS in that case.
-- **System tunnel (full VPN)** — `sing-box` creates a TUN interface and routes all system traffic
-  through Tomato VPN, with private IPs direct and DNS sniffed and hijacked into DoH through the
-  proxy. Before starting, the app resolves the gateway (and any upstream proxy host) and pins a
-  non-fake public IP in the config while keeping the hostname for TLS SNI. This works even when
+  at the same time — prefer HTTP, Mixed or remote DNS in that case.
+- **Tunnel** — `sing-box` creates a TUN interface and routes all system traffic through Tomato
+  VPN, with private IPs direct and DNS sniffed and hijacked into DoH through the proxy. Before
+  starting, the app resolves the gateway (and any upstream proxy host) and pins a non-fake
+  public IP in the config while keeping the hostname for TLS SNI. This works even when
   fixed-IP DoH is blocked, and avoids another VPN's fake-IP DNS. If the host resolver is
   unavailable or only returns fake IPs, it falls back to the fixed-IP HTTPS bootstrap (`1.1.1.1`,
   TLS name `cloudflare-dns.com`, or through the upstream hop when one is configured).
   Requires elevation: `pkexec` on Linux/macOS, UAC on Windows.
 
-Switching exit country or changing VPN features while connected rewrites the config and reloads
-`sing-box` (SIGHUP on Unix, a root-side config watcher in elevated mode; Windows non-elevated
-restarts the process). On Windows in elevated Full VPN mode, reconnect instead of switching
-country (the UI says so).
+Per-app selected-apps mode has been removed. Switching exit country or changing VPN features
+while connected rewrites the config and reloads `sing-box` (SIGHUP on Unix, a root-side config
+watcher in elevated mode; Windows non-elevated restarts the process). On Windows in elevated
+Tunnel mode, reconnect instead of switching country (the UI says so).
 
 ### Locations
 
-All **180 Tomato VPN exit locations** are listed in the location picker (featured locations first,
-then alphabetical) with a search box by country name or code. The free
-plan unlocks 5 of them (GB, DE, US, JP, AU, shown as quick cards on the main screen); the other
-175 are marked **Premium** and cannot be selected on a free session. A Premium session can use
-every location through the `.gw.zoneblade.com` gateways. If a saved Premium country becomes
-unavailable after a downgrade to Free, the app falls back to GB.
+The location picker shows the exit locations available for the session (featured locations first,
+then alphabetical) with a search box by country name or code. A free session lists 5 locations
+(GB, DE, US, JP, AU, shown as quick cards on the main screen); an upgraded session can use all
+**180 Tomato VPN exit locations** through the `.gw.zoneblade.com` gateways. No sign-up or premium
+UI is shown. If a saved location becomes unavailable, the app falls back to GB.
 
 ### VPN features
 
@@ -237,7 +237,7 @@ Every feature below is written into the generated `sing-box` config (validated w
 - **Block QUIC (UDP 443)** — a route rule rejects QUIC so browsers/apps fall back to TCP over
   the tunnel.
 - **Block IPv6** — rejects `::/0` and, in TUN mode, sets `dns.strategy: "ipv4_only"`.
-- **Split tunneling bypass list** — comma/space/newline separated domains (`example.com`,
+- **Bypass list** — comma/space/newline separated domains (`example.com`,
   `*.local`), IPs and CIDR ranges (`192.168.0.0/16`, `2001:db8::/32`). Matching traffic uses a
   `direct` outbound and skips Tomato VPN; invalid entries are listed in the status text and
   ignored.
@@ -251,41 +251,39 @@ Every feature below is written into the generated `sing-box` config (validated w
 ### Main window
 
 The desktop overview is a dark navy dashboard matching the Arman VPN layout: a left sidebar with
-the logo, **Overview / Servers / Accounts / Settings / Logs / About**, and a live current-speed
+the logo, **Home / Servers / Settings / Logs**, and a live current-speed
 and total-traffic sparkline at the bottom; a large rounded-square power button with
-status, **Latency** and **Public IP** pills; the **Proxy / System proxy / TUN** segmented
-switcher; **Connected to** and **Data** cards (including the local HTTP and SOCKS5 addresses);
-and the device/VPN feature cards below. **Logs** shows the live `sing-box` output. All dialogs
-(settings with HTTP and SOCKS5 port fields, locations, account, help) share the same palette.
+status, **Latency** and **Public IP** pills; the **System Proxy / Proxy Server / Tunnel**
+segmented switcher; **Connected to** and **Data** cards (including one copyable local proxy
+address); and the device/VPN feature cards below. **Logs** shows the live `sing-box` output.
+All dialogs (settings with the **Proxy inbound** selector and one port field, locations, help)
+share the same palette.
 The main screen also shows a feature summary tile for each VPN feature and opens Settings on
 click. The layout adapts to small windows (the overview is checked to fit at 673×743).
 
 ### Account and registration
 
-- **Set up this device** asks `POST /api/v1/devices/puzzle` for a proof-of-work challenge, solves
-  it (`SHA256(challenge:nonce)` with the requested leading zero bits), and registers via
+- **Automatic device setup** asks `POST /api/v1/devices/puzzle` for a proof-of-work challenge,
+  solves it (`SHA256(challenge:nonce)` with the requested leading zero bits), and registers via
   `POST /api/v1/devices`. New installs may be rate-limited; when the puzzle endpoint returns
   403/429 the app opens `https://zoneblade.com/human-check` in an embedded WebView/QtWebEngine
   view with Cloudflare Turnstile (same site key/action as the extension) and registers with that
-  token.
+  token. No sign-up UI is needed.
 - **If the human check cannot load on your network** (for example on some Iranian
-  connections), first connect another VPN such as Arman VPN, complete **Set up this
-  device** so the temporary device account is created, then disconnect the other VPN.
-  After that first setup, Tomato VPN connects on its own without any external VPN.
+  connections), first connect another VPN such as Arman VPN, let setup create the temporary
+  device account, then disconnect the other VPN. After that first setup, Tomato VPN connects on
+  its own without any external VPN.
 - **This app's own device only** — no browser, Chrome profile or linked account is needed. The
   app never reads Chrome, Edge, Brave or Chromium profiles, extension storage or LevelDB files,
   and it does not import browser sessions. The tokens in `~/.local/share/zoneblade/session.json`
   are always issued to the device this app registered and are refreshed/rotated by this app. A
   Chrome-mirrored session left over from an older build is discarded at startup and never
-  reused. **Sign out** (`POST /api/v1/devices/current/sign-out`) revokes this app's own device and
-  clears local state.
-- **Link account** (`POST /api/v1/devices/current/link-code`) shows a code and opens the sign-in
-  page to attach the device to an existing account. This is optional.
-
-Free plan: 5 exit countries (GB, DE, US, JP, AU); Premium unlocks all 180 locations. Exit IP is
-verified through the active connection against `https://api.country.is/`. The app does not query
-`/api/v1/usage`, display a usage card, or enforce any usage limit; server-side free-tier rules
-still remain under Tomato VPN's control.
+  reused.
+- **No sign-up or premium UI** — the app prepares the device automatically; free sessions can
+  use 5 exit countries (GB, DE, US, JP, AU). Exit IP is verified through the active connection
+  against `https://api.country.is/`. The app does not query `/api/v1/usage`, display a usage
+  card, or enforce any usage limit; server-side free-tier rules still remain under Tomato VPN's
+  control.
 
 ## Android
 
@@ -331,13 +329,13 @@ source in `android/app/src/main/java/`. No NDK is required to build the APK. `ar
 
 ### Behaviour
 
-- **Set up this device** registers via the same puzzle flow as the desktop app, falling back to
-  Turnstile on `https://zoneblade.com/human-check` in an in-app `WebView` when the puzzle
-  endpoint is rate-limited (403/429). No Chrome profile or linked account is needed.
-  If the human check cannot load on your network, first connect another VPN such as
-  Arman VPN, complete setup so the temporary device account is created, then disconnect
-  it; afterwards Tomato VPN connects on its own. All settings live in the separate
-  **Settings** tab at the bottom of the app.
+- **Automatic device setup** registers via the same puzzle flow as the desktop app, falling back
+  to Turnstile on `https://zoneblade.com/human-check` in an in-app `WebView` when the puzzle
+  endpoint is rate-limited (403/429). No Chrome profile, sign-up screen or linked account is
+  needed. If the human check cannot load on your network, first connect another VPN such as
+  Arman VPN, let setup create the temporary device account, then disconnect it; afterwards
+  Tomato VPN connects on its own. All settings live in the separate **Settings** tab at the
+  bottom of the app.
 - **Connect** asks for Android VPN consent (`VpnService.prepare`), starts a foreground
   `VpnService` with `FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED`, and runs libbox with a TUN inbound
   (`172.31.255.1/30`, auto/strict route, mixed stack, MTU 1500), DoH routed through the proxy
@@ -348,24 +346,22 @@ source in `android/app/src/main/java/`. No NDK is required to build the APK. `ar
   before passing prefixes to libbox.
 - **Disconnect** closes the service, tun and notification. The notification has a Disconnect
   action; revoking the VPN from Android settings also stops the app cleanly.
-- **Locations** — all 180 locations are available in a searchable picker; the free
-  plan unlocks the same 5 countries and marks the rest Premium. A selected Premium country falls
-  back to GB on a free session. Switching country while connected reloads libbox with the new
-  config (`startOrReloadService`); busy/slow markers come from `/api/v1/devices/current`.
+- **Locations** — the searchable picker lists the locations available for the session: 5 free
+  countries (GB, DE, US, JP, AU) or all 180 for an upgraded session, with no Premium labels or
+  upsell UI. A saved location unavailable on a free session falls back to GB. Switching country
+  while connected reloads libbox with the new config (`startOrReloadService`); busy/slow
+  markers come from `/api/v1/devices/current`.
 - **VPN features** — Android applies the same upstream chaining (SOCKS5/HTTP/HTTPS hop resolved on
   the JVM side and passed as an IP, with TLS SNI retained for HTTPS), Block QUIC, Block IPv6
-  (`ipv4_only` DNS), split-tunnel bypass list and DoH provider (Cloudflare/Google/Quad9/AdGuard)
-  to the libbox TUN config. Changing a feature reloads the running VPN. Auto-connect on launch
-  connects automatically when VPN consent is already granted.
-- **Per-app split tunneling** — Settings can limit the VPN to selected apps (allowlist) or let
-  selected apps bypass it (denylist). The app picker lists launchable apps with search and icons;
-  the selection is applied through libbox `OverrideOptions` and Android's `VpnService.Builder`.
-  Changing the mode or selected apps tears down and rebuilds the TUN so the new rules take effect
-  immediately. The app itself is always excluded from package lists, and an empty allowlist falls
-  back to an unrestricted VPN instead of blocking all traffic.
-- **Account** uses `/api/v1/devices/current`; there is no usage-limit screen and no
-  `/api/v1/usage` call. Link-code sign-in is optional and opens the system browser; sign-out
-  revokes the device and clears local state.
+  (`ipv4_only` DNS), bypass list and DoH provider (Cloudflare/Google/Quad9/AdGuard) to the
+  libbox TUN config. Changing a feature reloads the running VPN. Auto-connect on launch connects
+  automatically when VPN consent is already granted.
+- **No per-app selected-apps mode** — Android always routes all apps through the TUN tunnel;
+  per-app allowlist/denylist UI, preferences and TUN package rules were removed. The bypass list
+  remains for domains and IP ranges.
+- **Device session** uses `/api/v1/devices/current` silently; there is no usage-limit screen, no
+  `/api/v1/usage` call and no sign-up/premium UI. Access tokens are refreshed automatically;
+  sign-out/revocation clears local state.
 - The app's own traffic is inside the VPN (only libbox's outbound socket is protected), so the
   exit-IP check against `https://api.country.is/` sees the real exit.
 - Access tokens are refreshed proactively (on connect with a 60 s safety margin and by a service
@@ -387,10 +383,10 @@ sing-box/libbox, account, registration, and settings logic are unchanged.
   never clipped (`targetSdk 35`).
 - **Home (single non-scrolling screen):** narrow header with only the Tomato logo and
   «Tomato VPN»; a flat circular red power button over the dotted world map; «قطع» status and
-  «برای اتصال ضربه بزنید» subtitle; a three-segment mode control with icons for «تمام برنامه‌ها» /
-  «برنامه‌های انتخابی» / «پروکسی»; one dynamic description line; location card (pin, «لوکیشن»,
-  «لوکیشن پیشنهادی», chevron) opening the Servers page; and volume card (infinity, «حجم»,
-  «نامحدود», chevron). No country quick grid, separate public-IP card, or giant connect card.
+  «برای اتصال ضربه بزنید» subtitle; a static «تونل» (Tunnel) mode card and one description line;
+  location card (pin, «لوکیشن», «لوکیشن پیشنهادی», chevron) opening the Servers page; and volume
+  card (infinity, «حجم», «نامحدود», chevron). No per-app mode selector, country quick grid,
+  separate public-IP card, or giant connect card.
 - **Connection states:** first tap shows «در حال اتصال»; a second tap cancels immediately.
   «متصل» is shown only after the public exit IP is verified. If no IP arrives within 10 seconds,
   the status becomes «مشکل اتصال» with a retry hint.
@@ -398,38 +394,33 @@ sing-box/libbox, account, registration, and settings logic are unchanged.
   «خودکار» has «پیشنهادی» and «سریع‌ترین» rows (icon, description, ping pill, radio) and
   auto-selects the lowest-ping server. «لوکیشن‌ها» shows «در حال تست… ممکن است یک دقیقه طول
   بکشد» with a «توقف» button and progress bar, then flag, country name, ping pill, and radio
-  for each location. Premium countries are hidden unless enabled in Settings. No bottom nav.
+  for each location. Only locations available for the session are shown; no Premium labels or
+  upsell. No bottom nav.
 - **Settings page:** «تنظیمات» title and search field with icon; scrolling content above the
-  fixed bottom nav. Groups: «عمومی» (عمومی، سرورها، حساب‌ها), «شبکه» (اتصال، مسیریابی، DNS),
-  «اگر زون بلید مسدود است» (WARP، سرور رله، فرگمنت TLS، پروکسی بالادستی), «برنامه» (مصرف
-  داده، لاگ‌ها، درباره), and a red «تنظیم مجدد به حالت پیش‌فرض» row without chevron with a
-  confirmation dialog. No extra Tomato rows on the main Settings screen.
+  fixed bottom nav. Groups: «عمومی» (general, servers), «شبکه» (connection, routing, DNS), and
+  «برنامه» (about). The general page has language selection, auto-connect, check update, and a
+  red reset row with confirmation; there is no sign-up, account or premium row.
 - **Settings subpages:** each row opens its own back-arrow screen with card-like groups and
-  icon + text + switch/chevron/value rows: عمومی (language, fixed dark Tomato theme, premium
-  countries, captcha guide), سرورها (auto mode, ping on open, premium countries, retest),
-  حساب‌ها (temporary device account, status, plan, recreate/link/sign out), اتصال (mode, app
-  picker, auto-connect, auto-reconnect, kill switch, 10s timeout, protocol, transport, port,
-  advanced options, notifications), مسیریابی, DNS, WARP, سرور رله, فرگمنت TLS,
-  پروکسی بالادستی, مصرف داده, لاگ‌ها (search, timestamped entries, copy/share, red clear),
-  درباره, and تنظیم مجدد. No bottom nav on subpages.
-- **Performance:** the per-app picker opens instantly with an asynchronously loaded, cached
-  launchable-app list and lazily cached icons; Settings builds its lightweight rows without any
-  heavy work on open.
+  icon + text + switch/chevron/value rows: عمومی (language, auto-connect, updates, reset),
+  سرورها (auto mode, ping on open, retest), اتصال (connection behavior, upstream proxy,
+  save), مسیریابی (network options and bypass list only — no routing-mode or app picker), DNS
+  (custom DNS and providers), and درباره. No bottom nav on subpages.
+- **Performance:** Settings builds its lightweight rows without heavy work on open; there is no
+  launchable-app enumeration or per-app picker.
 
 ### Android notes and verification
 
 - Verified live on an x86_64 Android emulator with a signed, non-debuggable release APK: the APK
   installs, connects the VPN with consent, starts libbox on the TUN interface and reports the real
   exit IP through `https://api.country.is/` once traffic is routed through the Tomato VPN HTTPS
-  proxy. Per-app allowlist and denylist modes were checked against `dumpsys connectivity` (the
-  VPN network's UID set changes and the TUN is rebuilt) and the empty-allowlist save is rejected
-  in the UI. The arm64-v8a runtime was not available in that environment, though its `libbox.so`
-  comes from the same official 1.14.10 build.
+  proxy. Android runs a single all-apps TUN tunnel with no per-app filtering. The arm64-v8a
+  runtime was not available in that environment, though its `libbox.so` comes from the same
+  official 1.14.10 build.
 - Registration is puzzle-first. When the server rate-limits new installs, the Cloudflare
   Turnstile human check is shown inside the app's WebView (not Chrome) and still has to be
   completed; Cloudflare availability is outside the app's control.
 - Neither desktop nor Android imports Chrome or other browser-profile sessions; both register
-  and manage their own device. Optional account linking opens the sign-in page in the browser.
+  and manage their own device automatically and show no sign-up or premium UI.
 
 ## Packaging and releases
 

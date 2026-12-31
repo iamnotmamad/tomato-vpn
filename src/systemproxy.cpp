@@ -61,17 +61,28 @@ QStringList proxyVariables() {
 // Desktop sessions on Linux read proxy settings from different places: GSettings
 // for GNOME-family desktops, environment variables for apps and services
 // (including Hyprland sessions and uwsm/systemd launchers), and D-Bus activation
-// for apps started on demand. HTTP/HTTPS use the HTTP listener while SOCKS and
-// all_proxy use the dedicated SOCKS5 listener; clean every one up on disconnect.
-QStringList proxyAssignments(const QString &host, int httpPort, int socksPort) {
-    const QString httpUrl = proxyUrl(host, httpPort);
-    const QString socks = socksUrl(host, socksPort);
+// for apps started on demand. Only the schemes supported by the selected local
+// inbound are pointed at it; unsupported schemes are cleared so they never point
+// at a port that is not listening.
+QString normalizedInbound(const QString &inbound) {
+    const QString kind = inbound.trimmed().toLower();
+    if (kind == "http" || kind == "socks5" || kind == "mixed")
+        return kind;
+    return QStringLiteral("mixed");
+}
+
+QStringList proxyAssignments(const QString &host, int port, const QString &inbound) {
+    const QString kind = normalizedInbound(inbound);
+    const QString httpUrl = proxyUrl(host, port);
+    const QString socks = socksUrl(host, port);
     const QString noProxy = QStringLiteral("localhost,127.0.0.1,::1");
     QStringList assignments;
     for (const char *name : {"http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY"})
-        assignments << QString::fromLatin1(name) + QLatin1Char('=') + httpUrl;
+        assignments << QString::fromLatin1(name) + QLatin1Char('=')
+                           + (kind == "socks5" ? QString() : httpUrl);
     for (const char *name : {"socks_proxy", "all_proxy", "SOCKS_PROXY", "ALL_PROXY"})
-        assignments << QString::fromLatin1(name) + QLatin1Char('=') + socks;
+        assignments << QString::fromLatin1(name) + QLatin1Char('=')
+                           + (kind == "http" ? QString() : socks);
     assignments << QStringLiteral("no_proxy=") + noProxy << QStringLiteral("NO_PROXY=") + noProxy;
     return assignments;
 }
@@ -193,16 +204,25 @@ bool isSupported() {
 #endif
 }
 
-bool enable(const QString &host, int httpPort, int socksPort, QString *error) {
+bool enable(const QString &host, int port, const QString &inbound, QString *error) {
+    const QString kind = normalizedInbound(inbound);
+    const bool useHttp = kind != "socks5";
+    const bool useSocks = kind != "http";
 #if defined(Q_OS_WIN)
     Q_UNUSED(error)
     QSettings registry("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings",
                        QSettings::NativeFormat);
     const QString safeHost = host.contains(':') && !host.startsWith('[') ? QStringLiteral("[%1]").arg(host) : host;
-    const QString http = safeHost + ':' + QString::number(httpPort);
-    const QString socks = safeHost + ':' + QString::number(socksPort);
+    const QString address = safeHost + ':' + QString::number(port);
+    QString server;
+    if (useHttp)
+        server = QStringLiteral("http=%1;https=%1").arg(address);
+    if (useHttp && useSocks)
+        server += QLatin1Char(';');
+    if (useSocks)
+        server += QStringLiteral("socks=%1").arg(address);
     registry.setValue("ProxyEnable", 1);
-    registry.setValue("ProxyServer", QStringLiteral("http=%1;https=%1;socks=%2").arg(http, socks));
+    registry.setValue("ProxyServer", server);
     registry.setValue("ProxyOverride", "<local>");
     registry.sync();
     InternetSetOptionW(nullptr, INTERNET_OPTION_SETTINGS_CHANGED, nullptr, 0);
@@ -216,13 +236,24 @@ bool enable(const QString &host, int httpPort, int socksPort, QString *error) {
         return false;
     }
     for (const QString &service : services) {
-        if (!networksetup({"-setwebproxy", service, host, QString::number(httpPort)}, error)
-            || !networksetup({"-setsecurewebproxy", service, host, QString::number(httpPort)}, error)
-            || !networksetup({"-setsocksfirewallproxy", service, host, QString::number(socksPort)}, error))
+        bool ok = true;
+        if (useHttp) {
+            ok = networksetup({"-setwebproxy", service, host, QString::number(port)}, error) && ok;
+            ok = networksetup({"-setsecurewebproxy", service, host, QString::number(port)}, error) && ok;
+            networksetup({"-setwebproxystate", service, "on"}, nullptr);
+            networksetup({"-setsecurewebproxystate", service, "on"}, nullptr);
+        } else {
+            networksetup({"-setwebproxystate", service, "off"}, nullptr);
+            networksetup({"-setsecurewebproxystate", service, "off"}, nullptr);
+        }
+        if (useSocks) {
+            ok = networksetup({"-setsocksfirewallproxy", service, host, QString::number(port)}, error) && ok;
+            networksetup({"-setsocksfirewallproxystate", service, "on"}, nullptr);
+        } else {
+            networksetup({"-setsocksfirewallproxystate", service, "off"}, nullptr);
+        }
+        if (!ok)
             return false;
-        networksetup({"-setwebproxystate", service, "on"}, nullptr);
-        networksetup({"-setsecurewebproxystate", service, "on"}, nullptr);
-        networksetup({"-setsocksfirewallproxystate", service, "on"}, nullptr);
     }
     return true;
 #else
@@ -233,12 +264,11 @@ bool enable(const QString &host, int httpPort, int socksPort, QString *error) {
     if (!hasGsettings && !hasSystemctl && !hasDbusUpdate && !hasHyprctl) {
         if (error)
             *error = QCoreApplication::translate(
-                "SystemProxy", "gsettings is not available on this desktop; use VPN mode or set the proxy manually.");
+                "SystemProxy", "gsettings is not available on this desktop; use Tunnel mode or set the proxy manually.");
         return false;
     }
 
-    const QString httpPortText = QString::number(httpPort);
-    const QString socksPortText = QString::number(socksPort);
+    const QString portText = QString::number(port);
     bool anyApplied = false;
     QString firstError;
     auto noteError = [&firstError](const QString &message) {
@@ -251,16 +281,18 @@ bool enable(const QString &host, int httpPort, int socksPort, QString *error) {
         if (!runCommand("gsettings", {"list-keys", "org.gnome.system.proxy"}, &ignored)) {
             noteError(QCoreApplication::translate(
                           "SystemProxy",
-                          "This desktop has no GSettings proxy schema; use VPN mode or point apps at %1:%2 manually.")
-                          .arg(host).arg(httpPort));
+                          "This desktop has no GSettings proxy schema; use Tunnel mode or point apps at %1:%2 manually.")
+                          .arg(host).arg(port));
         } else {
             QString gsettingsError;
             bool ok = runCommand("gsettings", {"set", "org.gnome.system.proxy", "mode", "manual"}, &gsettingsError);
             for (const char *scheme : {"http", "https", "socks"}) {
                 const QString schema = QStringLiteral("org.gnome.system.proxy.") + scheme;
-                const QString port = qstrcmp(scheme, "socks") == 0 ? socksPortText : httpPortText;
-                ok = runCommand("gsettings", {"set", schema, "host", host}, &gsettingsError) && ok;
-                ok = runCommand("gsettings", {"set", schema, "port", port}, &gsettingsError) && ok;
+                const bool enabled = qstrcmp(scheme, "socks") == 0 ? useSocks : useHttp;
+                const QString schemeHost = enabled ? host : QString();
+                const QString schemePort = enabled ? portText : QStringLiteral("0");
+                ok = runCommand("gsettings", {"set", schema, "host", schemeHost}, &gsettingsError) && ok;
+                ok = runCommand("gsettings", {"set", schema, "port", schemePort}, &gsettingsError) && ok;
             }
             ok = runCommand("gsettings",
                             {"set", "org.gnome.system.proxy", "ignore-hosts",
@@ -273,7 +305,7 @@ bool enable(const QString &host, int httpPort, int socksPort, QString *error) {
         }
     }
 
-    const QStringList assignments = proxyAssignments(host, httpPort, socksPort);
+    const QStringList assignments = proxyAssignments(host, port, kind);
     if (hasSystemctl) {
         QString systemctlError;
         if (runCommand("systemctl", QStringList{"--user", "set-environment"} + assignments, &systemctlError))
@@ -300,7 +332,7 @@ bool enable(const QString &host, int httpPort, int socksPort, QString *error) {
         *error = firstError.isEmpty()
                      ? QCoreApplication::translate(
                            "SystemProxy",
-                           "gsettings is not available on this desktop; use VPN mode or set the proxy manually.")
+                           "gsettings is not available on this desktop; use Tunnel mode or set the proxy manually.")
                      : firstError;
     }
     return anyApplied;
