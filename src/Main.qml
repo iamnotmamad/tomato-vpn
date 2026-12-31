@@ -77,6 +77,19 @@ ApplicationWindow {
     property var appSelection: []
     property string resetNotice: ""
 
+    onPageChanged: pageTransition.restart()
+    onSettingsSubpageChanged: pageTransition.restart()
+
+    NumberAnimation {
+        id: pageTransition
+        target: stage
+        property: "opacity"
+        from: 0.0
+        to: 1.0
+        duration: 180
+        easing.type: Easing.OutCubic
+    }
+
     readonly property string stateKey: backend.connectionState === "problem" ? "problem"
                                       : backend.connected ? "connected"
                                       : backend.connectionState === "connecting" ? "connecting"
@@ -100,15 +113,14 @@ ApplicationWindow {
     readonly property string socksProxyAddress: backend.connected && backend.localSocksAddress.length > 0
                                                 ? backend.localSocksAddress
                                                 : "127.0.0.1:" + backend.configuredSocksPort
-    readonly property int freeCountryCount: {
+    readonly property int availableCountryCount: {
         var all = backend.countries
         var n = 0
         for (var i = 0; i < all.length; ++i)
-            if (all[i].free)
+            if (!all[i].locked)
                 ++n
         return n
     }
-    readonly property bool showAllCountries: backend.plan === "premium" || backend.showPremiumCountries
     readonly property var fastestEntry: {
         var all = backend.countries
         var pings = backend.countryPings
@@ -151,6 +163,8 @@ ApplicationWindow {
         var out = []
         for (var i = 0; i < all.length; ++i) {
             var c = all[i]
+            if (c.locked)
+                continue
             if (query.length === 0
                     || String(c.name || "").toLowerCase().indexOf(query) >= 0
                     || String(c.code || "").toLowerCase().indexOf(query) >= 0
@@ -240,32 +254,38 @@ ApplicationWindow {
         rightPadding: 12
         topPadding: 0
         bottomPadding: 0
+        scale: soft.down ? 0.985 : 1.0
+        Behavior on scale { NumberAnimation { duration: 100; easing.type: Easing.OutCubic } }
         background: Rectangle {
-            radius: 11
+            radius: 12
             color: soft.enabled ? (soft.hovered || soft.down ? soft.hoverColor : soft.fillColor)
                                 : Qt.rgba(0.3, 0.18, 0.20, 0.22)
             border.width: 1
             border.color: soft.lineColor
             opacity: soft.enabled ? 1.0 : 0.55
+            Behavior on color { ColorAnimation { duration: 120 } }
         }
         implicitWidth: softRow.implicitWidth + leftPadding + rightPadding
-        contentItem: RowLayout {
-            id: softRow
-            spacing: 5
-            ZbIcon {
-                visible: soft.iconName.length > 0
-                iconName: soft.iconName
-                px: 15
-                color: soft.tone
-                Layout.alignment: Qt.AlignVCenter
-            }
-            Label {
-                Layout.alignment: Qt.AlignVCenter
-                text: soft.text
-                font.pixelSize: 12
-                font.weight: Font.Bold
-                color: soft.tone
-                elide: Text.ElideRight
+        contentItem: Item {
+            RowLayout {
+                id: softRow
+                anchors.centerIn: parent
+                spacing: 6
+                ZbIcon {
+                    visible: soft.iconName.length > 0
+                    iconName: soft.iconName
+                    px: 16
+                    color: soft.tone
+                    Layout.alignment: Qt.AlignVCenter
+                }
+                Label {
+                    Layout.alignment: Qt.AlignVCenter
+                    text: soft.text
+                    font.pixelSize: 13
+                    font.weight: Font.Bold
+                    color: soft.tone
+                    elide: Text.ElideRight
+                }
             }
         }
     }
@@ -283,11 +303,14 @@ ApplicationWindow {
         implicitWidth: tileSize
         implicitHeight: tileSize
         padding: 0
+        scale: iconButton.down ? 0.96 : 1.0
+        Behavior on scale { NumberAnimation { duration: 100; easing.type: Easing.OutCubic } }
         background: Rectangle {
             radius: iconButton.tileRadius
             color: iconButton.hovered ? iconButton.hoverColor : iconButton.fillColor
             border.width: 1
             border.color: win.borderColor
+            Behavior on color { ColorAnimation { duration: 120 } }
         }
         contentItem: Item {
             ZbIcon {
@@ -309,6 +332,8 @@ ApplicationWindow {
         focusPolicy: Qt.NoFocus
         implicitHeight: 56
         padding: 0
+        scale: primaryButton.down ? 0.985 : 1.0
+        Behavior on scale { NumberAnimation { duration: 100; easing.type: Easing.OutCubic } }
         background: Rectangle {
             radius: 16
             color: primaryButton.enabled
@@ -318,6 +343,7 @@ ApplicationWindow {
                    : "#4A2A30"
             border.width: primaryButton.primary ? 0 : 1
             border.color: primaryButton.lineColor
+            Behavior on color { ColorAnimation { duration: 120 } }
         }
         contentItem: Item {
             RowLayout {
@@ -352,6 +378,7 @@ ApplicationWindow {
             height: 28
             radius: 14
             color: toggle.checked ? win.accentColor : win.panelAlt
+            Behavior on color { ColorAnimation { duration: 130 } }
             border.width: toggle.checked ? 0 : 1
             border.color: win.borderColor
             Rectangle {
@@ -361,7 +388,8 @@ ApplicationWindow {
                 y: 4
                 x: toggle.checked ? 24 : 4
                 color: toggle.checked ? win.textColor : win.mutedColor
-                Behavior on x { NumberAnimation { duration: 120 } }
+                Behavior on x { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+                Behavior on color { ColorAnimation { duration: 120 } }
             }
         }
         background: Item {}
@@ -389,7 +417,7 @@ ApplicationWindow {
     component BackHeader: Item {
         id: header
         width: 376
-        height: 68
+        height: 72
         property string title: ""
         property string subtitle: ""
         property string iconName: "globe"
@@ -406,8 +434,8 @@ ApplicationWindow {
                 fillColor: win.panelColor
                 hoverColor: win.panelHover
                 iconSize: 20
-                tileSize: 42
-                tileRadius: 13
+                tileSize: 44
+                tileRadius: 14
                 rotation: win.rightToLeft ? 0 : 180
                 onClicked: header.backClicked()
             }
@@ -459,12 +487,13 @@ ApplicationWindow {
         property bool showChevron: true
         property bool showDivider: true
         focusPolicy: Qt.NoFocus
-        implicitHeight: 47
+        implicitHeight: 50
         width: parent ? parent.width : 376
         padding: 0
         background: Rectangle {
             radius: 14
             color: row.hovered || row.down ? win.panelAlt : "transparent"
+            Behavior on color { ColorAnimation { duration: 110 } }
             Rectangle {
                 visible: row.showDivider
                 anchors.left: parent.left
@@ -483,14 +512,14 @@ ApplicationWindow {
                 anchors.rightMargin: 12
                 spacing: 10
                 Rectangle {
-                    width: 34
-                    height: 34
-                    radius: 10
+                    width: 36
+                    height: 36
+                    radius: 11
                     color: win.panelAlt
                     ZbIcon {
                         anchors.centerIn: parent
                         iconName: row.iconName
-                        px: 18
+                        px: 19
                         color: row.danger ? win.dangerColor : win.softColor
                     }
                 }
@@ -530,8 +559,8 @@ ApplicationWindow {
         property string note: ""
         property alias noteObjectName: noteLabel.objectName
         width: parent ? parent.width : 376
-        height: 24
-        spacing: 7
+        height: 26
+        spacing: 8
         ZbIcon { iconName: section.iconName; px: 15; color: win.softColor }
         Label {
             text: section.label
@@ -567,17 +596,17 @@ ApplicationWindow {
             anchors.fill: parent
             anchors.leftMargin: 16
             anchors.rightMargin: 16
-            anchors.topMargin: 22
-            anchors.bottomMargin: 18
+            anchors.topMargin: 24
+            anchors.bottomMargin: 20
             spacing: 8
 
             RowLayout {
                 Layout.fillWidth: true
-                Layout.bottomMargin: 8
+                Layout.bottomMargin: 10
                 spacing: 10
                 TomatoLogo {
                     objectName: "brandLogo"
-                    size: 44
+                    size: 46
                     Layout.alignment: Qt.AlignVCenter
                 }
                 ColumnLayout {
@@ -606,7 +635,6 @@ ApplicationWindow {
                     { key: "home", label: qsTr("Home"), icon: "home", obj: "navOverviewButton" },
                     { key: "servers", label: qsTr("Servers"), icon: "globe", obj: "serversNavButton" },
                     { key: "settings", label: qsTr("Settings"), icon: "sliders", obj: "settingsButton" },
-                    { key: "accounts", label: qsTr("Accounts"), icon: "user", obj: "accountNavButton" },
                     { key: "logs", label: qsTr("Logs"), icon: "logs", obj: "logsNavButton" }
                 ]
                 delegate: Button {
@@ -617,31 +645,32 @@ ApplicationWindow {
                                                   || (modelData.key === "settings" && win.page === "settings")
                     objectName: sideNavButton.modelData.obj
                     Layout.fillWidth: true
-                    implicitHeight: 44
+                    implicitHeight: 46
                     padding: 0
                     focusPolicy: Qt.NoFocus
                     background: Rectangle {
-                        radius: 13
+                        radius: 14
                         color: sideNavButton.active ? win.activeColor
                                : (sideNavButton.hovered ? win.panelAlt : "transparent")
                         border.width: sideNavButton.active ? 1 : 0
                         border.color: win.borderStrong
+                        Behavior on color { ColorAnimation { duration: 130 } }
                     }
                     contentItem: Item {
                         RowLayout {
                             anchors.fill: parent
-                            anchors.leftMargin: 12
-                            anchors.rightMargin: 12
-                            spacing: 10
+                            anchors.leftMargin: 13
+                            anchors.rightMargin: 13
+                            spacing: 11
                             ZbIcon {
                                 iconName: sideNavButton.modelData.icon
-                                px: 19
+                                px: 20
                                 color: sideNavButton.active ? win.softColor : win.mutedColor
                             }
                             Label {
                                 Layout.fillWidth: true
                                 text: sideNavButton.modelData.label
-                                font.pixelSize: 14
+                                font.pixelSize: 15
                                 font.weight: sideNavButton.active ? Font.Bold : Font.Medium
                                 color: sideNavButton.active ? win.textColor : win.mutedColor
                                 elide: Text.ElideRight
@@ -655,8 +684,6 @@ ApplicationWindow {
                             win.openServers("home")
                         else if (modelData.key === "settings")
                             win.goTab("settings")
-                        else if (modelData.key === "accounts")
-                            accountDialog.open()
                         else if (modelData.key === "logs")
                             logDialog.open()
                     }
@@ -724,7 +751,7 @@ ApplicationWindow {
                         text: win.powerLabel
                         onClicked: {
                             if (!backend.signedIn)
-                                accountDialog.open()
+                                loginDialog.open()
                             else if (win.stateKey === "problem")
                                 win.retryConnection()
                             else
@@ -843,14 +870,12 @@ ApplicationWindow {
     function settingsGroups() {
         var generalRows = [
             { key: "general", icon: "sliders", label: qsTr("General"), value: win.languageName() + " · " + qsTr("Dark"), kind: "nav" },
-            { key: "accounts", icon: "user", label: qsTr("Accounts"), value: backend.planLabel, kind: "nav" },
             { key: "servers", icon: "globe", label: qsTr("Servers"), value: backend.selectedCountryName, kind: "nav" }
         ]
         var networkRows = [
             { key: "connection", icon: "shield-check", label: qsTr("Connection"), value: win.stateShortLabel(), kind: "nav" },
             { key: "routing", icon: "split", label: qsTr("Routing"), value: win.routingSummary(), kind: "nav" },
             { key: "dns", icon: "network", label: qsTr("DNS"), value: win.dnsPrimary(backend.dnsProvider), kind: "nav" },
-            { key: "premium", icon: "crown", label: qsTr("Show premium countries"), value: "", kind: "switch" },
             { key: "warp", icon: "shield", label: qsTr("WARP middle layer"), value: backend.warpEnabled ? qsTr("On") : qsTr("Off"), kind: "nav" },
             { key: "upstream", icon: "link", label: qsTr("Upstream proxy"), value: backend.upstreamProxy.length > 0 ? (backend.upstreamProxyValid ? qsTr("On") : qsTr("Needs attention")) : qsTr("Off"), kind: "nav" }
         ]
@@ -899,7 +924,6 @@ ApplicationWindow {
 
     function activateSettingsRow(key) {
         if (key === "general") win.openSettingsSubpage("general")
-        else if (key === "accounts") accountDialog.open()
         else if (key === "servers") win.openServers("settings")
         else if (key === "connection") win.openSettingsSubpage("connection")
         else if (key === "routing") win.openSettingsSubpage("routing")
@@ -930,6 +954,14 @@ ApplicationWindow {
         return qsTr("All traffic")
     }
 
+    function connectionMethodLabel() {
+        if (backend.connectionMethod === "tun")
+            return qsTr("System tunnel")
+        if (backend.connectionMethod === "system-proxy")
+            return qsTr("System proxy")
+        return qsTr("Proxy server")
+    }
+
     function dnsPrimary(provider) {
         if (provider === "google") return "8.8.8.8"
         if (provider === "quad9") return "9.9.9.9"
@@ -945,8 +977,8 @@ ApplicationWindow {
     }
 
     function openHumanCheck() {
-        if (accountDialog.opened)
-            accountDialog.close()
+        if (loginDialog.opened)
+            loginDialog.close()
         if (backend.nativeHumanCheck)
             backend.startHumanCheck()
         else
@@ -955,7 +987,7 @@ ApplicationWindow {
 
     function retryConnection() {
         if (!backend.signedIn) {
-            accountDialog.open()
+            loginDialog.open()
             return
         }
         if (win.stateKey === "problem") {
@@ -971,8 +1003,8 @@ ApplicationWindow {
     Connections {
         target: backend
         function onHumanCheckRequested() {
-            if (accountDialog.opened)
-                accountDialog.close()
+            if (loginDialog.opened)
+                loginDialog.close()
             if (backend.humanCheckAvailable)
                 win.openHumanCheck()
         }
@@ -980,8 +1012,8 @@ ApplicationWindow {
             humanPopup.open()
         }
         function onSessionChanged() {
-            if (!backend.signedIn && accountDialog.opened)
-                accountDialog.open()
+            if (backend.signedIn && loginDialog.opened)
+                loginDialog.close()
         }
     }
 
@@ -993,11 +1025,11 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+Q"; onActivated: Qt.quit() }
     Shortcut {
         sequence: "Space"
-        enabled: !win.editingText && !accountDialog.opened && !humanPopup.opened
+        enabled: !win.editingText && !loginDialog.opened && !humanPopup.opened
                  && !help.opened && !logDialog.opened && !resetConfirmDialog.opened
         onActivated: {
             if (!backend.signedIn)
-                accountDialog.open()
+                loginDialog.open()
             else
                 backend.toggleConnection()
         }
@@ -1019,15 +1051,9 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+Shift+8"; enabled: win.automationMode; onActivated: win.openSettingsSubpage("about") }
     Shortcut { sequence: "Ctrl+Shift+H"; enabled: win.automationMode; onActivated: win.openHumanCheck() }
     Shortcut { sequence: "Ctrl+Shift+L"; enabled: win.automationMode; onActivated: logDialog.open() }
-    Shortcut { sequence: "Ctrl+Shift+A"; enabled: win.automationMode; onActivated: accountDialog.open() }
+    Shortcut { sequence: "Ctrl+Shift+V"; enabled: win.automationMode; onActivated: loginDialog.open() }
     Shortcut { sequence: "Ctrl+Shift+E"; enabled: win.automationMode; onActivated: win.openSettingsSubpage("routing") }
 
-    Timer {
-        interval: 1000
-        repeat: true
-        running: backend.hasLink
-        onTriggered: backend.refreshLinkExpiry()
-    }
     Timer {
         id: copyResetTimer
         interval: 1800
@@ -1076,7 +1102,7 @@ ApplicationWindow {
                 anchors.leftMargin: 24
                 anchors.rightMargin: 24
                 anchors.topMargin: 24
-                anchors.bottomMargin: 22
+                anchors.bottomMargin: 24
                 spacing: 16
 
                 // Page header
@@ -1165,16 +1191,16 @@ ApplicationWindow {
 
                         ColumnLayout {
                             anchors.fill: parent
-                            anchors.leftMargin: 22
-                            anchors.rightMargin: 22
-                            anchors.topMargin: 18
-                            anchors.bottomMargin: 18
-                            spacing: 7
+                            anchors.leftMargin: 24
+                            anchors.rightMargin: 24
+                            anchors.topMargin: 20
+                            anchors.bottomMargin: 20
+                            spacing: 9
 
                             RowLayout {
                                 Layout.fillWidth: true
-                                spacing: 7
-                                ZbIcon { iconName: "shield-check"; px: 15; color: win.softColor }
+                                spacing: 8
+                                ZbIcon { iconName: "shield-check"; px: 16; color: win.softColor }
                                 Label {
                                     Layout.fillWidth: true
                                     text: qsTr("Connection status")
@@ -1269,7 +1295,7 @@ ApplicationWindow {
                                         Accessible.name: text
                                         onClicked: {
                                             if (!backend.signedIn) {
-                                                accountDialog.open()
+                                                loginDialog.open()
                                             } else if (win.stateKey === "problem") {
                                                 win.retryConnection()
                                             } else {
@@ -1351,11 +1377,11 @@ ApplicationWindow {
                             Row {
                                 visible: win.stateKey === "disconnected" && !backend.signedIn
                                 Layout.alignment: Qt.AlignHCenter
-                                spacing: 6
-                                ZbIcon { iconName: "user-plus"; px: 15; color: win.mutedColor; anchors.verticalCenter: parent.verticalCenter }
+                                spacing: 7
+                                ZbIcon { iconName: "shield-check"; px: 16; color: win.mutedColor; anchors.verticalCenter: parent.verticalCenter }
                                 Label {
                                     objectName: "heroHint"
-                                    text: qsTr("Register this device to begin.")
+                                    text: qsTr("Verify you're human to begin.")
                                     font.pixelSize: 14
                                     color: win.mutedColor
                                     anchors.verticalCenter: parent.verticalCenter
@@ -1420,16 +1446,16 @@ ApplicationWindow {
                             Rectangle {
                                 id: segmentControl
                                 Layout.fillWidth: true
-                                implicitHeight: 50
-                                radius: 25
+                                implicitHeight: 54
+                                radius: 27
                                 color: win.innerColor
                                 border.width: 1
                                 border.color: win.borderColor
 
                                 RowLayout {
                                     anchors.fill: parent
-                                    anchors.margins: 5
-                                    spacing: 3
+                                    anchors.margins: 6
+                                    spacing: 4
                                     Repeater {
                                         model: [
                                             { key: "off", label: qsTr("All apps"), icon: "globe" },
@@ -1446,26 +1472,27 @@ ApplicationWindow {
                                             padding: 0
                                             focusPolicy: Qt.NoFocus
                                             background: Rectangle {
-                                                radius: 20
+                                                radius: 21
                                                 color: segmentButton.active ? win.activeColor : "transparent"
                                                 border.width: segmentButton.active ? 1 : 0
                                                 border.color: win.borderStrong
+                                                Behavior on color { ColorAnimation { duration: 120 } }
                                             }
                                             contentItem: Item {
                                                 RowLayout {
                                                     anchors.centerIn: parent
                                                     width: Math.min(parent.width - 6, implicitWidth)
-                                                    spacing: 4
+                                                    spacing: 5
                                                     ZbIcon {
                                                         iconName: segmentButton.modelData.icon
-                                                        px: 14
+                                                        px: 16
                                                         color: segmentButton.active ? win.softColor : win.mutedColor
                                                     }
                                                     Label {
                                                         Layout.fillWidth: true
                                                         Layout.minimumWidth: 0
                                                         text: segmentButton.modelData.label
-                                                        font.pixelSize: 11
+                                                        font.pixelSize: 12
                                                         font.weight: segmentButton.active ? Font.Bold : Font.Medium
                                                         color: segmentButton.active ? win.textColor : win.mutedColor
                                                         elide: Text.ElideRight
@@ -1486,14 +1513,14 @@ ApplicationWindow {
 
                             Item {
                                 Layout.fillWidth: true
-                                implicitHeight: 38
+                                implicitHeight: 42
                                 Row {
                                     visible: backend.signedIn
                                     anchors.centerIn: parent
-                                    spacing: 6
+                                    spacing: 7
                                     ZbIcon {
                                         iconName: backend.perAppMode === "off" ? "shield-check" : "split"
-                                        px: 15
+                                        px: 16
                                         color: win.mutedColor
                                         anchors.verticalCenter: parent.verticalCenter
                                     }
@@ -1507,15 +1534,15 @@ ApplicationWindow {
                                     }
                                 }
                                 ZbButton {
-                                    objectName: "heroRegisterButton"
+                                    objectName: "heroVerifyButton"
                                     visible: !backend.signedIn
                                     anchors.centerIn: parent
-                                    width: 190
-                                    height: 36
-                                    iconName: "user-plus"
+                                    width: 204
+                                    height: 42
+                                    iconName: "badge-check"
                                     primary: true
-                                    text: qsTr("Set up this device")
-                                    onClicked: accountDialog.open()
+                                    text: qsTr("Verify I'm human")
+                                    onClicked: loginDialog.open()
                                 }
                             }
                         }
@@ -1539,9 +1566,10 @@ ApplicationWindow {
                             onClicked: win.openServers("home")
                             background: Rectangle {
                                 radius: 22
-                                color: locationCard.hovered ? "#211014" : win.panelColor
+                                color: locationCard.hovered ? win.panelAlt : win.panelColor
                                 border.width: 1
                                 border.color: win.borderColor
+                                Behavior on color { ColorAnimation { duration: 120 } }
                             }
                             contentItem: Item {
                                 RowLayout {
@@ -1573,20 +1601,11 @@ ApplicationWindow {
                                         Layout.fillWidth: true
                                         Layout.minimumWidth: 0
                                         spacing: 1
-                                        RowLayout {
-                                            spacing: 5
-                                            Label {
-                                                text: win.stateKey === "connected" ? qsTr("Current location")
-                                                      : win.stateKey === "disconnected" ? qsTr("Suggested location") : qsTr("Location")
-                                                font.pixelSize: 12
-                                                color: win.mutedColor
-                                            }
-                                            ZbIcon {
-                                                visible: backend.plan === "premium"
-                                                iconName: "crown"
-                                                px: 12
-                                                color: win.warnColor
-                                            }
+                                        Label {
+                                            text: win.stateKey === "connected" ? qsTr("Current location")
+                                                  : win.stateKey === "disconnected" ? qsTr("Suggested location") : qsTr("Location")
+                                            font.pixelSize: 12
+                                            color: win.mutedColor
                                         }
                                         RowLayout {
                                             Layout.fillWidth: true
@@ -1653,9 +1672,10 @@ ApplicationWindow {
                             onClicked: win.openSettingsSubpage("data")
                             background: Rectangle {
                                 radius: 22
-                                color: trafficCard.hovered ? "#211014" : win.panelColor
+                                color: trafficCard.hovered ? win.panelAlt : win.panelColor
                                 border.width: 1
                                 border.color: win.borderColor
+                                Behavior on color { ColorAnimation { duration: 120 } }
                             }
                             contentItem: Item {
                                 RowLayout {
@@ -1778,6 +1798,19 @@ ApplicationWindow {
                                 RowLayout {
                                     Layout.fillWidth: true
                                     spacing: 8
+                                    ZbIcon { iconName: "server"; px: 15; color: win.mutedColor }
+                                    Label { Layout.fillWidth: true; text: qsTr("Connection method"); font.pixelSize: 13; color: win.mutedColor }
+                                    Label {
+                                        objectName: "homeConnectionMethod"
+                                        text: win.connectionMethodLabel()
+                                        font.pixelSize: 13
+                                        font.weight: Font.Bold
+                                        color: win.textColor
+                                    }
+                                }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
                                     ZbIcon { iconName: "shield"; px: 15; color: win.mutedColor }
                                     Label { Layout.fillWidth: true; text: qsTr("WARP middle layer"); font.pixelSize: 13; color: win.mutedColor }
                                     Label {
@@ -1834,21 +1867,21 @@ ApplicationWindow {
                     anchors.top: parent.top
                     anchors.bottom: parent.bottom
                     contentWidth: width
-                    contentHeight: serversColumn.implicitHeight + 24
+                    contentHeight: serversColumn.implicitHeight + 48
                     clip: true
                     boundsBehavior: Flickable.StopAtBounds
                     ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
                     ColumnLayout {
                         id: serversColumn
-                        x: 18
-                        y: 36
-                        width: serversFlick.width - 36
+                        x: 24
+                        y: 24
+                        width: serversFlick.width - 48
                         spacing: 10
 
                         BackHeader {
                             Layout.fillWidth: true
-                            Layout.preferredHeight: 68
+                            Layout.preferredHeight: 72
                             title: qsTr("Servers")
                             subtitle: qsTr("Choose a destination country")
                             iconName: "globe"
@@ -1920,7 +1953,7 @@ ApplicationWindow {
                                     readonly property var entry: modelData.key === "suggested" ? win.suggestedEntry : win.fastestEntry
                                     objectName: modelData.key + "Card"
                                     Layout.fillWidth: true
-                                    implicitHeight: 102
+                                    implicitHeight: 114
                                     padding: 0
                                     focusPolicy: Qt.NoFocus
                                     onClicked: {
@@ -1931,18 +1964,19 @@ ApplicationWindow {
                                     }
                                     background: Rectangle {
                                         radius: 20
-                                        color: autoCard.hovered ? "#211014" : win.panelColor
+                                        color: autoCard.hovered ? win.panelAlt : win.panelColor
                                         border.width: 1
                                         border.color: win.borderColor
+                                        Behavior on color { ColorAnimation { duration: 120 } }
                                     }
                                     contentItem: Item {
                                         ColumnLayout {
                                             anchors.fill: parent
-                                            anchors.leftMargin: 12
-                                            anchors.rightMargin: 12
-                                            anchors.topMargin: 10
-                                            anchors.bottomMargin: 10
-                                            spacing: 2
+                                            anchors.leftMargin: 14
+                                            anchors.rightMargin: 14
+                                            anchors.topMargin: 12
+                                            anchors.bottomMargin: 12
+                                            spacing: 4
                                             RowLayout {
                                                 spacing: 6
                                                 Rectangle {
@@ -1994,8 +2028,7 @@ ApplicationWindow {
                             label: qsTr("All countries")
                             iconName: "globe"
                             note: backend.countryPingRunning ? qsTr("Testing…")
-                                  : win.showAllCountries ? qsTr("%1 countries").arg(backend.countries.length)
-                                  : qsTr("%1 free countries").arg(win.freeCountryCount)
+                                  : qsTr("%1 countries").arg(win.availableCountryCount)
                             noteObjectName: "locationCountLabel"
                         }
 
@@ -2026,19 +2059,16 @@ ApplicationWindow {
                                         padding: 0
                                         focusPolicy: Qt.NoFocus
                                         onClicked: {
-                                            if (modelData.locked) {
-                                                win.serverNotice = qsTr("%1 needs Tomato VPN Premium. Choose a free country or link a Premium account.").arg(modelData.name)
-                                            } else {
-                                                win.serverNotice = ""
-                                                const code = modelData.code
-                                                win.closeServers()
-                                                backend.setCountry(code)
-                                            }
+                                            win.serverNotice = ""
+                                            const code = modelData.code
+                                            win.closeServers()
+                                            backend.setCountry(code)
                                         }
                                         background: Rectangle {
                                             radius: 16
                                             color: pickButton.modelData.selected ? win.activeColor
                                                    : (pickButton.hovered ? win.panelAlt : "transparent")
+                                            Behavior on color { ColorAnimation { duration: 120 } }
                                             Rectangle {
                                                 visible: pickButton.modelData.selected
                                                 anchors.fill: parent
@@ -2149,13 +2179,6 @@ ApplicationWindow {
                                                     color: win.accentColor
                                                     ZbIcon { anchors.centerIn: parent; iconName: "check"; px: 14; color: "#FFFFFF" }
                                                 }
-                                                Label {
-                                                    visible: pickButton.modelData.locked && win.showAllCountries
-                                                    text: qsTr("Premium")
-                                                    font.pixelSize: 9
-                                                    font.weight: Font.Bold
-                                                    color: win.warnColor
-                                                }
                                             }
                                         }
                                     }
@@ -2254,53 +2277,6 @@ ApplicationWindow {
                             }
                         }
 
-                        // Hidden premium hint
-                        Rectangle {
-                            visible: !win.showAllCountries
-                            Layout.fillWidth: true
-                            implicitHeight: 46
-                            radius: 15
-                            color: win.innerColor
-                            border.width: 1
-                            border.color: win.borderColor
-                            ZbIcon {
-                                anchors.left: parent.left
-                                anchors.leftMargin: 14
-                                anchors.verticalCenter: parent.verticalCenter
-                                iconName: "crown"
-                                px: 18
-                                color: win.warnColor
-                            }
-                            Label {
-                                anchors.left: parent.left
-                                anchors.leftMargin: 40
-                                anchors.right: parent.right
-                                anchors.rightMargin: 140
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: qsTr("Premium countries are hidden")
-                                font.pixelSize: 13
-                                font.weight: Font.Medium
-                                color: win.mutedColor
-                                elide: Text.ElideRight
-                            }
-                            Label {
-                                anchors.right: parent.right
-                                anchors.rightMargin: 14
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: qsTr("Show in Settings")
-                                font.pixelSize: 12
-                                color: win.faintColor
-                            }
-                            MouseArea {
-                                anchors.fill: parent
-                                onClicked: {
-                                    backend.stopCountryPingTest()
-                                    win.page = "settings"
-                                    win.settingsSubpage = ""
-                                }
-                            }
-                        }
-
                         Label {
                             objectName: "locationNotice"
                             visible: text.length > 0
@@ -2333,20 +2309,20 @@ ApplicationWindow {
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
                 contentWidth: width
-                contentHeight: errorColumn.implicitHeight + 30
+                contentHeight: errorColumn.implicitHeight + 48
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
 
                 ColumnLayout {
                     id: errorColumn
-                    x: 18
-                    y: 40
-                    width: parent.width - 36
+                    x: 24
+                    y: 24
+                    width: parent.width - 48
                     spacing: 14
 
                     BackHeader {
                         Layout.fillWidth: true
-                        Layout.preferredHeight: 68
+                        Layout.preferredHeight: 72
                         title: qsTr("Connection status")
                         subtitle: qsTr("Last connection attempt")
                         iconName: "shield"
@@ -2490,16 +2466,16 @@ ApplicationWindow {
                     anchors.top: parent.top
                     anchors.bottom: parent.bottom
                     contentWidth: width
-                    contentHeight: settingsColumn.implicitHeight + 24
+                    contentHeight: settingsColumn.implicitHeight + 48
                     clip: true
                     boundsBehavior: Flickable.StopAtBounds
                     ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
                     ColumnLayout {
                         id: settingsColumn
-                        x: 18
-                        y: 36
-                        width: settingsFlick.width - 36
+                        x: 24
+                        y: 24
+                        width: settingsFlick.width - 48
                         spacing: 10
 
                         RowLayout {
@@ -2689,76 +2665,16 @@ ApplicationWindow {
 
                                         Repeater {
                                             model: settingsGroupView.modelData.rows
-                                            delegate: Item {
-                                                id: settingsRowHolder
+                                            delegate: SettingsRow {
                                                 required property var modelData
+                                                objectName: "settings_" + modelData.key
                                                 width: groupRows.width
-                                                height: modelData.kind === "switch" ? 51 : 47
-
-                                                SettingsRow {
-                                                    objectName: "settings_" + settingsRowHolder.modelData.key
-                                                    anchors.fill: parent
-                                                    visible: settingsRowHolder.modelData.kind !== "switch"
-                                                    iconName: settingsRowHolder.modelData.icon
-                                                    label: settingsRowHolder.modelData.label
-                                                    valueText: settingsRowHolder.modelData.value
-                                                    danger: settingsRowHolder.modelData.kind === "danger"
-                                                    showDivider: settingsRowHolder.modelData.divider
-                                                    onClicked: win.activateSettingsRow(settingsRowHolder.modelData.key)
-                                                }
-
-                                                Rectangle {
-                                                    visible: settingsRowHolder.modelData.kind === "switch"
-                                                    anchors.fill: parent
-                                                    radius: 14
-                                                    color: rowSwitchArea.containsMouse ? win.panelAlt : "transparent"
-                                                    Rectangle {
-                                                        visible: settingsRowHolder.modelData.divider
-                                                        anchors.left: parent.left
-                                                        anchors.right: parent.right
-                                                        anchors.leftMargin: 58
-                                                        anchors.rightMargin: 12
-                                                        anchors.top: parent.top
-                                                        height: 1
-                                                        color: win.borderColor
-                                                    }
-                                                    RowLayout {
-                                                        anchors.fill: parent
-                                                        anchors.leftMargin: 12
-                                                        anchors.rightMargin: 12
-                                                        spacing: 10
-                                                        Rectangle {
-                                                            width: 34
-                                                            height: 34
-                                                            radius: 10
-                                                            color: win.panelAlt
-                                                            ZbIcon { anchors.centerIn: parent; iconName: settingsRowHolder.modelData.icon; px: 18; color: win.softColor }
-                                                        }
-                                                        Label {
-                                                            Layout.fillWidth: true
-                                                            Layout.minimumWidth: 0
-                                                            text: settingsRowHolder.modelData.label
-                                                            font.pixelSize: 15
-                                                            font.weight: Font.Medium
-                                                            color: win.textColor
-                                                            elide: Text.ElideRight
-                                                        }
-                                                        ZbSwitch {
-                                                            objectName: "showPremiumCountriesSwitch"
-                                                            checked: backend.showPremiumCountries
-                                                            onToggled: {
-                                                                if (checked !== backend.showPremiumCountries)
-                                                                    backend.setShowPremiumCountries(checked)
-                                                            }
-                                                        }
-                                                    }
-                                                    MouseArea {
-                                                        id: rowSwitchArea
-                                                        anchors.fill: parent
-                                                        hoverEnabled: true
-                                                        acceptedButtons: Qt.NoButton
-                                                    }
-                                                }
+                                                iconName: modelData.icon
+                                                label: modelData.label
+                                                valueText: modelData.value
+                                                danger: modelData.kind === "danger"
+                                                showDivider: modelData.divider
+                                                onClicked: win.activateSettingsRow(modelData.key)
                                             }
                                         }
                                     }
@@ -2833,21 +2749,21 @@ ApplicationWindow {
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
                 contentWidth: width
-                contentHeight: generalColumn.implicitHeight + 28
+                contentHeight: generalColumn.implicitHeight + 48
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
                 ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
                 ColumnLayout {
                     id: generalColumn
-                    x: 18
-                    y: 36
-                    width: generalFlick.width - 36
+                    x: 24
+                    y: 24
+                    width: generalFlick.width - 48
                     spacing: 12
 
                     BackHeader {
                         Layout.fillWidth: true
-                        Layout.preferredHeight: 68
+                        Layout.preferredHeight: 72
                         title: qsTr("General")
                         subtitle: qsTr("Language, startup and logging")
                         iconName: "sliders"
@@ -2983,21 +2899,21 @@ ApplicationWindow {
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
                 contentWidth: width
-                contentHeight: connectionColumn.implicitHeight + 28
+                contentHeight: connectionColumn.implicitHeight + 48
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
                 ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
                 ColumnLayout {
                     id: connectionColumn
-                    x: 18
-                    y: 36
-                    width: connectionFlick.width - 36
+                    x: 24
+                    y: 24
+                    width: connectionFlick.width - 48
                     spacing: 12
 
                     BackHeader {
                         Layout.fillWidth: true
-                        Layout.preferredHeight: 68
+                        Layout.preferredHeight: 72
                         title: qsTr("Connection")
                         subtitle: qsTr("Choose how apps reach Tomato VPN")
                         iconName: "shield-check"
@@ -3011,54 +2927,119 @@ ApplicationWindow {
                         spacing: 8
                         Repeater {
                             model: [
-                                { key: "proxy", objectName: "proxyModeButton", label: qsTr("Proxy server"), icon: "server" },
-                                { key: "system-proxy", objectName: "systemProxyModeButton", label: qsTr("System proxy"), icon: "monitor" },
-                                { key: "tun", objectName: "tunModeButton", label: qsTr("System tunnel"), icon: "tunnel" }
+                                { key: "proxy", objectName: "proxyModeButton", label: qsTr("Proxy server"), icon: "server",
+                                  sub: qsTr("Local HTTP and SOCKS5 proxies for apps you configure.") },
+                                { key: "system-proxy", objectName: "systemProxyModeButton", label: qsTr("System proxy"), icon: "monitor",
+                                  sub: qsTr("Also points this computer's proxy settings at the local proxies.") },
+                                { key: "tun", objectName: "tunModeButton", label: qsTr("System tunnel"), icon: "tunnel",
+                                  sub: qsTr("Routes all traffic through a TUN device and asks for administrator rights.") }
                             ]
-                            delegate: ChoiceButton {
+                            delegate: Button {
+                                id: modeCard
                                 required property var modelData
                                 objectName: modelData.objectName
                                 Layout.fillWidth: true
-                                implicitHeight: 48
+                                implicitHeight: 78
+                                padding: 0
+                                focusPolicy: Qt.NoFocus
                                 text: modelData.label
-                                iconName: modelData.icon
                                 highlighted: backend.connectionMethod === modelData.key
-                                onClicked: backend.setConnectionMethod(modelData.key)
+                                onClicked: backend.setConnectionMethod(modeCard.modelData.key)
+                                scale: modeCard.down ? 0.99 : 1.0
+                                Behavior on scale { NumberAnimation { duration: 100; easing.type: Easing.OutCubic } }
+                                background: Rectangle {
+                                    radius: 18
+                                    color: modeCard.highlighted ? win.activeColor
+                                           : (modeCard.hovered ? win.panelAlt : win.innerColor)
+                                    border.width: 1
+                                    border.color: modeCard.highlighted ? win.accentColor : win.borderColor
+                                    Behavior on color { ColorAnimation { duration: 120 } }
+                                    Behavior on border.color { ColorAnimation { duration: 120 } }
+                                }
+                                contentItem: RowLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 14
+                                    anchors.rightMargin: 14
+                                    spacing: 12
+                                    Rectangle {
+                                        width: 42
+                                        height: 42
+                                        radius: 13
+                                        color: modeCard.highlighted ? win.panelAlt : win.panelColor
+                                        ZbIcon {
+                                            anchors.centerIn: parent
+                                            iconName: modeCard.modelData.icon
+                                            px: 22
+                                            color: modeCard.highlighted ? win.softColor : win.mutedColor
+                                        }
+                                    }
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        Layout.minimumWidth: 0
+                                        spacing: 2
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: modeCard.modelData.label
+                                            font.pixelSize: 15
+                                            font.weight: Font.Bold
+                                            color: modeCard.highlighted ? win.textColor : win.textColor
+                                            elide: Text.ElideRight
+                                            horizontalAlignment: Text.AlignLeft
+                                        }
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: modeCard.modelData.sub
+                                            font.pixelSize: 12
+                                            color: win.mutedColor
+                                            wrapMode: Text.Wrap
+                                            maximumLineCount: 2
+                                            elide: Text.ElideRight
+                                            horizontalAlignment: Text.AlignLeft
+                                        }
+                                    }
+                                    Rectangle {
+                                        width: 24
+                                        height: 24
+                                        radius: 12
+                                        color: "transparent"
+                                        border.width: 2
+                                        border.color: modeCard.highlighted ? win.accentColor : win.faintColor
+                                        Rectangle {
+                                            visible: modeCard.highlighted
+                                            anchors.centerIn: parent
+                                            width: 11
+                                            height: 11
+                                            radius: 6
+                                            color: win.accentColor
+                                        }
+                                    }
+                                }
                             }
                         }
-                    }
-                    Label {
-                        Layout.fillWidth: true
-                        text: qsTr("Proxy server opens local HTTP and SOCKS5 proxies for apps you configure. System proxy also points this computer's proxy settings at them. System tunnel routes all traffic through a TUN device and asks for administrator rights.")
-                        wrapMode: Text.Wrap
-                        lineHeight: 1.4
-                        horizontalAlignment: Text.AlignLeft
-                        font.pixelSize: 12
-                        color: win.mutedColor
                     }
 
                     Rectangle {
                         visible: backend.connectionMethod !== "tun"
                         Layout.fillWidth: true
-                        implicitHeight: portRow.implicitHeight + 28
-                        radius: 18
+                        implicitHeight: portRow.implicitHeight + 32
+                        radius: 20
                         color: win.panelColor
                         border.width: 1
                         border.color: win.borderColor
                         ColumnLayout {
                             id: portRow
                             anchors.fill: parent
-                            anchors.margins: 14
-                            spacing: 10
+                            anchors.margins: 16
+                            spacing: 12
                             RowLayout {
                                 Layout.fillWidth: true
                                 spacing: 10
-                                Label { text: qsTr("HTTP port"); font.pixelSize: 12; color: win.mutedColor }
+                                Label { text: qsTr("HTTP port"); font.pixelSize: 13; color: win.mutedColor }
                                 Field {
                                     id: portField
                                     objectName: "portField"
                                     Layout.fillWidth: true
-                                    implicitHeight: 42
+                                    implicitHeight: 44
                                     text: backend.configuredProxyPort
                                     validator: IntValidator { bottom: 1024; top: 65535 }
                                     inputMethodHints: Qt.ImhDigitsOnly
@@ -3068,12 +3049,12 @@ ApplicationWindow {
                             RowLayout {
                                 Layout.fillWidth: true
                                 spacing: 10
-                                Label { text: qsTr("SOCKS5 port"); font.pixelSize: 12; color: win.mutedColor }
+                                Label { text: qsTr("SOCKS5 port"); font.pixelSize: 13; color: win.mutedColor }
                                 Field {
                                     id: socksPortField
                                     objectName: "socksPortField"
                                     Layout.fillWidth: true
-                                    implicitHeight: 42
+                                    implicitHeight: 44
                                     text: backend.configuredSocksPort
                                     validator: IntValidator { bottom: 1024; top: 65535 }
                                     inputMethodHints: Qt.ImhDigitsOnly
@@ -3106,19 +3087,19 @@ ApplicationWindow {
                     SectionTitle { Layout.fillWidth: true; label: qsTr("Tunnel options"); iconName: "tunnel" }
                     Rectangle {
                         Layout.fillWidth: true
-                        implicitHeight: tunnelOptions.height + 20
+                        implicitHeight: tunnelOptions.implicitHeight + 36
                         radius: 20
                         color: win.panelColor
                         border.width: 1
                         border.color: win.borderColor
                         ColumnLayout {
                             id: tunnelOptions
-                            x: 14
-                            y: 12
-                            width: parent.width - 28
-                            spacing: 10
+                            x: 18
+                            y: 18
+                            width: parent.width - 36
+                            spacing: 14
 
-                            Label { text: qsTr("TUN stack"); font.pixelSize: 12; color: win.mutedColor }
+                            Label { text: qsTr("TUN stack"); font.pixelSize: 13; color: win.mutedColor }
                             RowLayout {
                                 Layout.fillWidth: true
                                 spacing: 6
@@ -3134,7 +3115,7 @@ ApplicationWindow {
                                         required property var modelData
                                         objectName: "stack_" + modelData.key
                                         Layout.fillWidth: true
-                                        implicitHeight: 38
+                                        implicitHeight: 44
                                         text: modelData.label
                                         highlighted: backend.tunStack === modelData.key
                                         onClicked: backend.setTunStack(modelData.key)
@@ -3147,12 +3128,12 @@ ApplicationWindow {
                                 ColumnLayout {
                                     Layout.fillWidth: true
                                     spacing: 3
-                                    Label { text: qsTr("Interface MTU"); font.pixelSize: 12; color: win.mutedColor }
+                                    Label { text: qsTr("Interface MTU"); font.pixelSize: 13; color: win.mutedColor }
                                     Field {
                                         id: tunMtuField
                                         objectName: "tunMtuField"
                                         Layout.fillWidth: true
-                                        implicitHeight: 42
+                                        implicitHeight: 44
                                         text: backend.tunMtu
                                         validator: IntValidator { bottom: 1280; top: 1500 }
                                         inputMethodHints: Qt.ImhDigitsOnly
@@ -3162,12 +3143,12 @@ ApplicationWindow {
                                 ColumnLayout {
                                     Layout.fillWidth: true
                                     spacing: 3
-                                    Label { text: qsTr("Connect timeout (s)"); font.pixelSize: 12; color: win.mutedColor }
+                                    Label { text: qsTr("Connect timeout (s)"); font.pixelSize: 13; color: win.mutedColor }
                                     Field {
                                         id: connectTimeoutField
                                         objectName: "connectTimeoutField"
                                         Layout.fillWidth: true
-                                        implicitHeight: 42
+                                        implicitHeight: 44
                                         text: backend.connectTimeoutSec
                                         validator: IntValidator { bottom: 5; top: 60 }
                                         inputMethodHints: Qt.ImhDigitsOnly
@@ -3214,16 +3195,17 @@ ApplicationWindow {
                     SectionTitle { Layout.fillWidth: true; label: qsTr("sing-box engine"); iconName: "bolt" }
                     Rectangle {
                         Layout.fillWidth: true
-                        implicitHeight: singBoxColumn.implicitHeight + 28
+                        implicitHeight: singBoxColumn.implicitHeight + 36
                         radius: 20
                         color: win.panelColor
                         border.width: 1
                         border.color: win.borderColor
                         ColumnLayout {
                             id: singBoxColumn
-                            anchors.fill: parent
-                            anchors.margins: 14
-                            spacing: 10
+                            x: 18
+                            y: 18
+                            width: parent.width - 36
+                            spacing: 12
                             Field {
                                 id: singBoxField
                                 objectName: "singBoxField"
@@ -3238,14 +3220,14 @@ ApplicationWindow {
                                 SoftButton {
                                     objectName: "applySingBoxButton"
                                     Layout.fillWidth: true
-                                    implicitHeight: 38
+                                    implicitHeight: 42
                                     text: qsTr("Apply")
                                     onClicked: backend.setSingBoxPath(singBoxField.text)
                                 }
                                 SoftButton {
                                     objectName: "autoSingBoxButton"
                                     Layout.fillWidth: true
-                                    implicitHeight: 38
+                                    implicitHeight: 42
                                     text: qsTr("Auto")
                                     onClicked: {
                                         backend.setSingBoxPath("")
@@ -3265,7 +3247,7 @@ ApplicationWindow {
                             }
                             Label {
                                 Layout.fillWidth: true
-                                text: qsTr("Tomato VPN Desktop runs sing-box as a local engine and talks to Tomato VPN's device API directly. No browser, Chrome profile or linked account is required.")
+                                text: qsTr("Tomato VPN Desktop runs sing-box as a local engine and connects directly to Tomato VPN.")
                                 wrapMode: Text.Wrap
                                 lineHeight: 1.4
                                 horizontalAlignment: Text.AlignLeft
@@ -3292,21 +3274,21 @@ ApplicationWindow {
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
                 contentWidth: width
-                contentHeight: routingColumn.implicitHeight + 28
+                contentHeight: routingColumn.implicitHeight + 48
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
                 ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
                 ColumnLayout {
                     id: routingColumn
-                    x: 18
-                    y: 36
-                    width: routingFlick.width - 36
+                    x: 24
+                    y: 24
+                    width: routingFlick.width - 48
                     spacing: 12
 
                     BackHeader {
                         Layout.fillWidth: true
-                        Layout.preferredHeight: 68
+                        Layout.preferredHeight: 72
                         title: qsTr("Routing")
                         subtitle: qsTr("Choose which apps use the VPN")
                         iconName: "split"
@@ -3529,21 +3511,21 @@ ApplicationWindow {
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
                 contentWidth: width
-                contentHeight: dnsColumn.implicitHeight + 28
+                contentHeight: dnsColumn.implicitHeight + 48
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
                 ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
                 ColumnLayout {
                     id: dnsColumn
-                    x: 18
-                    y: 36
-                    width: parent.width - 36
+                    x: 24
+                    y: 24
+                    width: parent.width - 48
                     spacing: 12
 
                     BackHeader {
                         Layout.fillWidth: true
-                        Layout.preferredHeight: 68
+                        Layout.preferredHeight: 72
                         title: qsTr("DNS")
                         subtitle: qsTr("Choose the resolver used inside the VPN")
                         iconName: "network"
@@ -3642,21 +3624,21 @@ ApplicationWindow {
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
                 contentWidth: width
-                contentHeight: warpColumn.implicitHeight + 28
+                contentHeight: warpColumn.implicitHeight + 48
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
                 ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
                 ColumnLayout {
                     id: warpColumn
-                    x: 18
-                    y: 36
-                    width: parent.width - 36
+                    x: 24
+                    y: 24
+                    width: parent.width - 48
                     spacing: 12
 
                     BackHeader {
                         Layout.fillWidth: true
-                        Layout.preferredHeight: 68
+                        Layout.preferredHeight: 72
                         title: qsTr("WARP middle layer")
                         subtitle: qsTr("Route traffic through Cloudflare WARP")
                         iconName: "shield"
@@ -3732,21 +3714,21 @@ ApplicationWindow {
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
                 contentWidth: width
-                contentHeight: upstreamColumn.implicitHeight + 28
+                contentHeight: upstreamColumn.implicitHeight + 48
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
                 ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
                 ColumnLayout {
                     id: upstreamColumn
-                    x: 18
-                    y: 36
-                    width: parent.width - 36
+                    x: 24
+                    y: 24
+                    width: parent.width - 48
                     spacing: 12
 
                     BackHeader {
                         Layout.fillWidth: true
-                        Layout.preferredHeight: 68
+                        Layout.preferredHeight: 72
                         title: qsTr("Upstream proxy")
                         subtitle: qsTr("Chain Tomato VPN through another VPN or proxy")
                         iconName: "link"
@@ -3842,21 +3824,21 @@ ApplicationWindow {
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
                 contentWidth: width
-                contentHeight: dataColumn.implicitHeight + 28
+                contentHeight: dataColumn.implicitHeight + 48
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
                 ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
                 ColumnLayout {
                     id: dataColumn
-                    x: 18
-                    y: 36
-                    width: parent.width - 36
+                    x: 24
+                    y: 24
+                    width: parent.width - 48
                     spacing: 12
 
                     BackHeader {
                         Layout.fillWidth: true
-                        Layout.preferredHeight: 68
+                        Layout.preferredHeight: 72
                         title: qsTr("Data usage")
                         subtitle: qsTr("Your unlimited session traffic")
                         iconName: "activity"
@@ -4044,21 +4026,21 @@ ApplicationWindow {
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
                 contentWidth: width
-                contentHeight: aboutColumn.implicitHeight + 28
+                contentHeight: aboutColumn.implicitHeight + 48
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
                 ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
                 ColumnLayout {
                     id: aboutColumn
-                    x: 18
-                    y: 36
-                    width: parent.width - 36
+                    x: 24
+                    y: 24
+                    width: parent.width - 48
                     spacing: 12
 
                     BackHeader {
                         Layout.fillWidth: true
-                        Layout.preferredHeight: 68
+                        Layout.preferredHeight: 72
                         title: qsTr("About")
                         subtitle: qsTr("Tomato VPN for desktop")
                         iconName: "badge-check"
@@ -4068,7 +4050,7 @@ ApplicationWindow {
 
                     Rectangle {
                         Layout.fillWidth: true
-                        implicitHeight: aboutHero.implicitHeight + 32
+                        implicitHeight: aboutHero.implicitHeight + 36
                         radius: 22
                         color: win.panelColor
                         border.width: 1
@@ -4076,24 +4058,33 @@ ApplicationWindow {
                         ColumnLayout {
                             id: aboutHero
                             anchors.fill: parent
-                            anchors.margins: 16
-                            spacing: 6
+                            anchors.margins: 18
+                            spacing: 10
                             RowLayout {
-                                spacing: 10
-                                TomatoLogo {
-                                    size: 50
-                                    Layout.alignment: Qt.AlignVCenter
+                                spacing: 14
+                                Rectangle {
+                                    width: 84
+                                    height: 84
+                                    radius: 24
+                                    color: win.activeColor
+                                    border.width: 1
+                                    border.color: win.borderStrong
+                                    TomatoLogo {
+                                        anchors.centerIn: parent
+                                        size: 66
+                                    }
                                 }
                                 ColumnLayout {
                                     Layout.fillWidth: true
-                                    spacing: 0
-                                    Label { text: "Tomato VPN"; font.pixelSize: 19; font.weight: Font.ExtraBold; color: win.textColor }
-                                    Label { text: qsTr("Version %1").arg(backend.updateCurrentVersion); font.pixelSize: 12; color: win.mutedColor }
+                                    spacing: 2
+                                    Label { text: "Tomato VPN"; font.pixelSize: 21; font.weight: Font.ExtraBold; color: win.textColor }
+                                    Label { text: qsTr("Version %1").arg(backend.updateCurrentVersion); font.pixelSize: 13; color: win.mutedColor }
+                                    Label { text: qsTr("Fast, private access"); font.pixelSize: 12; color: win.faintColor }
                                 }
                             }
                             Label {
                                 Layout.fillWidth: true
-                                text: qsTr("Tomato VPN routes traffic through a country of your choice. The device token belongs to this app; no browser, Chrome profile or linked account is needed. A linked account and Premium can be managed from Account and device.")
+                                text: qsTr("Tomato VPN routes traffic through a country of your choice and renews this app's secure session automatically.")
                                 wrapMode: Text.Wrap
                                 lineHeight: 1.4
                                 horizontalAlignment: Text.AlignLeft
@@ -4193,21 +4184,21 @@ ApplicationWindow {
                 anchors.bottom: appPickerConfirmButton.top
                 anchors.bottomMargin: 8
                 contentWidth: width
-                contentHeight: appsColumn.implicitHeight + 28
+                contentHeight: appsColumn.implicitHeight + 48
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
                 ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
                 ColumnLayout {
                     id: appsColumn
-                    x: 18
-                    y: 36
-                    width: appsFlick.width - 36
+                    x: 24
+                    y: 24
+                    width: appsFlick.width - 48
                     spacing: 10
 
                     BackHeader {
                         Layout.fillWidth: true
-                        Layout.preferredHeight: 68
+                        Layout.preferredHeight: 72
                         title: qsTr("Selected apps")
                         subtitle: win.appPickerMode === "exclude"
                                   ? qsTr("Selected apps bypass the VPN tunnel.")
@@ -4501,9 +4492,9 @@ ApplicationWindow {
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
-                anchors.leftMargin: 18
-                anchors.rightMargin: 18
-                anchors.bottomMargin: 20
+                anchors.leftMargin: 24
+                anchors.rightMargin: 24
+                anchors.bottomMargin: 24
                 height: 56
                 iconName: "check"
                 text: qsTr("Confirm selection")
@@ -4520,37 +4511,47 @@ ApplicationWindow {
         id: choice
         property string iconName: ""
         focusPolicy: Qt.NoFocus
-        implicitHeight: 44
+        implicitHeight: 46
         padding: 0
+        scale: choice.down ? 0.985 : 1.0
+        Behavior on scale { NumberAnimation { duration: 100; easing.type: Easing.OutCubic } }
         background: Rectangle {
-            radius: 12
+            radius: 14
             color: choice.highlighted ? win.activeColor
                    : (choice.hovered ? win.panelHover : win.innerColor)
             border.width: 1
             border.color: choice.highlighted ? win.accentColor : win.borderColor
             opacity: choice.enabled ? 1.0 : 0.45
+            Behavior on color { ColorAnimation { duration: 120 } }
+            Behavior on border.color { ColorAnimation { duration: 120 } }
         }
-        contentItem: Item {
-            RowLayout {
-                anchors.centerIn: parent
-                width: Math.min(parent.width, implicitWidth)
-                spacing: 6
-                ZbIcon {
-                    visible: choice.iconName.length > 0
-                    iconName: choice.iconName
-                    px: 16
-                    color: choice.highlighted ? win.softColor : win.mutedColor
-                }
-                Label {
-                    Layout.fillWidth: true
-                    text: choice.text
-                    font.pixelSize: 13
-                    font.weight: choice.highlighted ? Font.Bold : Font.Medium
-                    color: choice.highlighted ? win.textColor : win.mutedColor
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
-                    elide: Text.ElideRight
-                }
+        contentItem: RowLayout {
+            anchors.fill: parent
+            anchors.leftMargin: 12
+            anchors.rightMargin: 12
+            spacing: 8
+            ZbIcon {
+                visible: choice.iconName.length > 0
+                iconName: choice.iconName
+                px: 18
+                color: choice.highlighted ? win.softColor : win.mutedColor
+            }
+            Label {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                text: choice.text
+                font.pixelSize: 14
+                font.weight: choice.highlighted ? Font.Bold : Font.Medium
+                color: choice.highlighted ? win.textColor : win.mutedColor
+                horizontalAlignment: choice.iconName.length > 0 ? Text.AlignLeft : Text.AlignHCenter
+                verticalAlignment: Text.AlignVCenter
+                elide: Text.ElideRight
+            }
+            ZbIcon {
+                visible: choice.highlighted
+                iconName: "check"
+                px: 16
+                color: win.accentGreen
             }
         }
     }
@@ -4563,19 +4564,19 @@ ApplicationWindow {
         property bool checked: false
         signal toggleRequested(bool value)
         width: parent ? parent.width : 340
-        height: 54
+        height: 58
 
         RowLayout {
             anchors.fill: parent
-            anchors.leftMargin: 2
-            anchors.rightMargin: 2
-            spacing: 10
+            anchors.leftMargin: 4
+            anchors.rightMargin: 4
+            spacing: 11
             Rectangle {
-                width: 34
-                height: 34
-                radius: 10
+                width: 38
+                height: 38
+                radius: 12
                 color: win.panelAlt
-                ZbIcon { anchors.centerIn: parent; iconName: switchRow.iconName; px: 18; color: win.softColor }
+                ZbIcon { anchors.centerIn: parent; iconName: switchRow.iconName; px: 20; color: win.softColor }
             }
             Label {
                 Layout.fillWidth: true
@@ -4603,27 +4604,27 @@ ApplicationWindow {
     }
 
     // =======================================================================
-    // Popups (account, logs, human check, help, reset confirmation)
+    // Popups (login, logs, human check, help, reset confirmation)
 
     Popup {
-        id: accountDialog
-        objectName: "accountDialog"
+        id: loginDialog
+        objectName: "loginDialog"
         anchors.centerIn: Overlay.overlay
         modal: true
         focus: true
-        width: Math.min(win.width - 40, 400)
-        height: Math.min(win.height - 60, Math.max(240, accountContent.implicitHeight + 44))
-        padding: 20
+        width: Math.min(win.width - 40, 420)
+        height: Math.min(win.height - 60, Math.max(260, loginContent.implicitHeight + 48))
+        padding: 22
         closePolicy: Popup.CloseOnEscape
         Overlay.modal: Rectangle { color: win.overlayColor }
         background: Rectangle {
-            radius: 22
+            radius: 24
             color: win.panelColor
             border.color: win.borderStrong
             border.width: 1
         }
         contentItem: ScrollView {
-            id: accountScroll
+            id: loginScroll
             LayoutMirroring.enabled: win.rightToLeft
             LayoutMirroring.childrenInherit: true
             clip: true
@@ -4632,33 +4633,32 @@ ApplicationWindow {
             ScrollBar.vertical.policy: ScrollBar.AsNeeded
 
             ColumnLayout {
-                id: accountContent
-                width: accountScroll.availableWidth
-                spacing: 12
+                id: loginContent
+                width: loginScroll.availableWidth
+                spacing: 14
 
                 RowLayout {
                     Layout.fillWidth: true
-                    Layout.leftMargin: win.rightToLeft ? 20 : 0
-                    Layout.rightMargin: win.rightToLeft ? 0 : 20
+                    Layout.leftMargin: win.rightToLeft ? 18 : 0
+                    Layout.rightMargin: win.rightToLeft ? 0 : 18
                     spacing: 10
                     Rectangle {
-                        width: 40
-                        height: 40
-                        radius: 12
+                        width: 42
+                        height: 42
+                        radius: 13
                         color: win.activeColor
-                        ZbIcon { anchors.centerIn: parent; iconName: "user"; px: 21; color: win.softColor }
+                        ZbIcon { anchors.centerIn: parent; iconName: "shield-check"; px: 22; color: win.softColor }
                     }
                     Label {
                         Layout.fillWidth: true
-                        text: backend.signedIn ? qsTr("Account and device") : qsTr("Connect this device")
-                        font.pixelSize: 19
+                        text: qsTr("Human verification")
+                        font.pixelSize: 20
                         font.weight: Font.ExtraBold
                         color: win.textColor
                         elide: Text.ElideRight
                     }
                     IconButton {
-                        id: accountCloseButton
-                        objectName: "accountCloseButton"
+                        objectName: "loginCloseButton"
                         iconName: "close"
                         iconColor: win.mutedColor
                         fillColor: win.panelAlt
@@ -4667,7 +4667,37 @@ ApplicationWindow {
                         tileSize: 38
                         tileRadius: 12
                         Accessible.name: qsTr("Close")
-                        onClicked: accountDialog.close()
+                        onClicked: loginDialog.close()
+                    }
+                }
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    implicitHeight: loginInfo.implicitHeight + 28
+                    radius: 16
+                    color: win.innerColor
+                    border.width: 1
+                    border.color: win.borderColor
+                    RowLayout {
+                        id: loginInfo
+                        anchors.fill: parent
+                        anchors.margins: 14
+                        spacing: 10
+                        ZbIcon {
+                            Layout.alignment: Qt.AlignTop
+                            iconName: "shield-lock"
+                            px: 20
+                            color: win.softColor
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            text: qsTr("Complete a quick security check to start using Tomato VPN.")
+                            wrapMode: Text.Wrap
+                            lineHeight: 1.4
+                            horizontalAlignment: Text.AlignLeft
+                            font.pixelSize: 13
+                            color: win.mutedColor
+                        }
                     }
                 }
 
@@ -4679,7 +4709,7 @@ ApplicationWindow {
                     Label {
                         Layout.fillWidth: true
                         text: backend.busyText
-                        font.pixelSize: 12
+                        font.pixelSize: 13
                         color: win.textColor
                         elide: Text.ElideRight
                     }
@@ -4696,197 +4726,26 @@ ApplicationWindow {
                     horizontalAlignment: Text.AlignLeft
                 }
 
-                ColumnLayout {
-                    visible: !backend.signedIn
+                ZbButton {
+                    id: humanCheckButton
+                    objectName: "humanCheckButton"
                     Layout.fillWidth: true
-                    spacing: 12
-                    Rectangle {
-                        Layout.fillWidth: true
-                        implicitHeight: registerInfo.implicitHeight + 26
-                        radius: 15
-                        color: win.innerColor
-                        border.width: 1
-                        border.color: win.borderColor
-                        RowLayout {
-                            id: registerInfo
-                            anchors.fill: parent
-                            anchors.margins: 13
-                            spacing: 10
-                            ZbIcon {
-                                Layout.alignment: Qt.AlignTop
-                                iconName: "shield-lock"
-                                px: 20
-                                color: win.softColor
-                            }
-                            Label {
-                                Layout.fillWidth: true
-                                text: qsTr("Tomato VPN gives every installation a free device token. Register this device to get its own session, refreshed automatically. No browser, Chrome profile or linked account is needed.")
-                                wrapMode: Text.Wrap
-                                lineHeight: 1.4
-                                horizontalAlignment: Text.AlignLeft
-                                font.pixelSize: 12
-                                color: win.mutedColor
-                            }
-                        }
-                    }
-                    ZbButton {
-                        id: registerButton
-                        objectName: "registerButton"
-                        Layout.fillWidth: true
-                        iconName: "user-plus"
-                        text: qsTr("Register this device")
-                        enabled: !backend.busy
-                        onClicked: backend.registerWithPuzzle()
-                    }
-                    ZbButton {
-                        id: humanCheckButton
-                        objectName: "humanCheckButton"
-                        Layout.fillWidth: true
-                        iconName: "badge-check"
-                        primary: false
-                        text: qsTr("Verify I'm human")
-                        enabled: !backend.busy && backend.humanCheckAvailable
-                        onClicked: win.openHumanCheck()
-                    }
-                    Label {
-                        visible: !backend.humanCheckAvailable
-                        Layout.fillWidth: true
-                        text: qsTr("The human check needs Qt WebEngine, which is not installed.")
-                        wrapMode: Text.Wrap
-                        lineHeight: 1.4
-                        horizontalAlignment: Text.AlignLeft
-                        font.pixelSize: 12
-                        color: win.mutedColor
-                    }
+                    Layout.topMargin: 2
+                    iconName: "badge-check"
+                    text: qsTr("Verify I'm human")
+                    enabled: !backend.busy && backend.humanCheckAvailable
+                    onClicked: win.openHumanCheck()
                 }
 
-                ColumnLayout {
-                    visible: backend.signedIn
+                Label {
+                    visible: !backend.humanCheckAvailable
                     Layout.fillWidth: true
-                    spacing: 10
-                    Rectangle {
-                        Layout.fillWidth: true
-                        implicitHeight: deviceGrid.implicitHeight + 26
-                        radius: 15
-                        color: win.innerColor
-                        border.width: 1
-                        border.color: win.borderColor
-                        GridLayout {
-                            id: deviceGrid
-                            anchors.fill: parent
-                            anchors.margins: 13
-                            columns: 2
-                            columnSpacing: 14
-                            rowSpacing: 7
-                            Label { text: qsTr("Plan"); font.pixelSize: 12; color: win.mutedColor }
-                            Label { Layout.fillWidth: true; text: backend.planLabel; font.pixelSize: 12; font.weight: Font.Bold; color: win.textColor }
-                            Label { text: qsTr("Device"); font.pixelSize: 12; color: win.mutedColor }
-                            Label { Layout.fillWidth: true; text: backend.deviceId; font.pixelSize: 12; color: win.textColor; elide: Text.ElideMiddle }
-                            Label { text: qsTr("Source"); font.pixelSize: 12; color: win.mutedColor }
-                            Label { Layout.fillWidth: true; text: qsTr("Registered by this app"); font.pixelSize: 12; color: win.textColor; elide: Text.ElideRight }
-                            Label { text: qsTr("Account"); font.pixelSize: 12; color: win.mutedColor }
-                            Label { Layout.fillWidth: true; text: backend.accountEmail.length > 0 ? backend.accountEmail : qsTr("Not linked"); font.pixelSize: 12; color: win.textColor; elide: Text.ElideRight }
-                            Label { text: qsTr("Access"); font.pixelSize: 12; color: win.mutedColor }
-                            Label { Layout.fillWidth: true; text: backend.sessionExpiryText; font.pixelSize: 12; color: win.textColor; elide: Text.ElideRight }
-                        }
-                    }
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 8
-                        SoftButton {
-                            id: linkButton
-                            objectName: "linkButton"
-                            Layout.fillWidth: true
-                            implicitHeight: 40
-                            text: qsTr("Link account or Premium")
-                            enabled: !backend.linkBusy
-                            onClicked: backend.requestLinkCode()
-                        }
-                    }
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 8
-                        visible: backend.hasLink
-                        SoftButton {
-                            id: openLinkButton
-                            objectName: "openLinkButton"
-                            Layout.fillWidth: true
-                            implicitHeight: 40
-                            text: qsTr("Open sign-in page")
-                            onClicked: backend.openLinkUrl()
-                        }
-                        SoftButton {
-                            id: copyLinkButton
-                            objectName: "copyLinkButton"
-                            Layout.fillWidth: true
-                            implicitHeight: 40
-                            text: qsTr("Copy code")
-                            onClicked: backend.copyText(backend.linkCode)
-                        }
-                    }
-                    Rectangle {
-                        visible: backend.hasLink
-                        Layout.fillWidth: true
-                        implicitHeight: 68
-                        radius: 15
-                        color: win.activeColor
-                        border.width: 1
-                        border.color: win.borderColor
-                        RowLayout {
-                            anchors.fill: parent
-                            anchors.leftMargin: 14
-                            anchors.rightMargin: 14
-                            spacing: 10
-                            ZbIcon { iconName: "key"; px: 20; color: win.softColor }
-                            Label {
-                                objectName: "linkCode"
-                                Layout.fillWidth: true
-                                text: backend.linkCode
-                                font.pixelSize: 22
-                                font.weight: Font.Bold
-                                color: win.accentBlue
-                                font.letterSpacing: 2
-                            }
-                            Label {
-                                text: backend.linkExpiryText
-                                font.pixelSize: 11
-                                color: win.mutedColor
-                            }
-                        }
-                    }
-                    Label {
-                        Layout.fillWidth: true
-                        text: qsTr("Sign in with the code to connect an account or activate Premium on this device.")
-                        wrapMode: Text.Wrap
-                        lineHeight: 1.4
-                        horizontalAlignment: Text.AlignLeft
-                        font.pixelSize: 12
-                        color: win.mutedColor
-                    }
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 8
-                        SoftButton {
-                            objectName: "refreshStatusButton"
-                            Layout.fillWidth: true
-                            implicitHeight: 38
-                            text: qsTr("Refresh status")
-                            onClicked: backend.refreshStatus()
-                        }
-                        SoftButton {
-                            id: signOutButton
-                            objectName: "signOutButton"
-                            Layout.fillWidth: true
-                            implicitHeight: 38
-                            tone: win.dangerColor
-                            iconName: "logout"
-                            text: qsTr("Sign out")
-                            onClicked: {
-                                backend.signOut()
-                                accountDialog.close()
-                            }
-                        }
-                    }
+                    text: qsTr("The human check needs Qt WebEngine, which is not installed.")
+                    wrapMode: Text.Wrap
+                    lineHeight: 1.4
+                    horizontalAlignment: Text.AlignLeft
+                    font.pixelSize: 12
+                    color: win.mutedColor
                 }
             }
         }
@@ -5045,7 +4904,7 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     text: backend.humanCheckError.length > 0
                           ? backend.humanCheckError
-                          : qsTr("This build has no Qt WebEngine. Install Qt WebEngine to register this device.")
+                          : qsTr("This build has no Qt WebEngine. Install Qt WebEngine to verify you're human.")
                     wrapMode: Text.Wrap
                     lineHeight: 1.4
                     horizontalAlignment: Text.AlignLeft
@@ -5148,7 +5007,7 @@ ApplicationWindow {
             Rectangle { Layout.fillWidth: true; height: 1; color: win.borderColor; Layout.topMargin: 2 }
             Label {
                 Layout.fillWidth: true
-                text: qsTr("Tomato VPN routes traffic through a country of your choice. The device token belongs to this app; no browser, Chrome profile or linked account is needed. A linked account and Premium can be managed from Account and device.")
+                text: qsTr("Tomato VPN routes traffic through a country of your choice and renews this app's secure session automatically.")
                 wrapMode: Text.Wrap
                 lineHeight: 1.4
                 horizontalAlignment: Text.AlignLeft
@@ -5195,7 +5054,7 @@ ApplicationWindow {
             }
             Label {
                 Layout.fillWidth: true
-                text: qsTr("Restore all settings to their defaults? Your account, data counters and logs are kept.")
+                text: qsTr("Restore all settings to their defaults? Data counters and logs are kept.")
                 wrapMode: Text.Wrap
                 lineHeight: 1.4
                 horizontalAlignment: Text.AlignLeft

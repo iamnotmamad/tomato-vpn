@@ -1472,7 +1472,7 @@ private slots:
         backend.connectVpn();
         QVERIFY(!backend.connected());
         QVERIFY(!backend.connecting());
-        QVERIFY(backend.errorMessage().contains("Register this device"));
+        QVERIFY(backend.errorMessage().contains("Verify you're human"));
     }
 
     void backendCountriesLockPremiumOnFreePlan() {
@@ -1543,7 +1543,7 @@ private slots:
 
             backend.setCountry("FR");
             QCOMPARE(backend.selectedCountry(), QString("GB"));
-            QVERIFY(backend.errorMessage().contains("needs Tomato VPN Premium"));
+            QVERIFY(backend.errorMessage().contains("not available"));
             QVERIFY(backend.errorMessage().contains("France"));
             backend.setCountry("ZZ");
             QCOMPARE(backend.selectedCountry(), QString("GB"));
@@ -2589,15 +2589,17 @@ private slots:
         QVERIFY(heroMap->isVisible());
         auto *heroHint = item(window->contentItem(), "heroHint");
         QVERIFY(heroHint);
-        QCOMPARE(heroHint->property("text").toString(), QString("Register this device to begin."));
-        auto *heroRegister = item(window->contentItem(), "heroRegisterButton");
-        QVERIFY(heroRegister);
-        QVERIFY(heroRegister->isVisible());
+        QCOMPARE(heroHint->property("text").toString(), QString("Verify you're human to begin."));
+        auto *heroVerify = item(window->contentItem(), "heroVerifyButton");
+        QVERIFY(heroVerify);
+        QVERIFY(heroVerify->isVisible());
+        QVERIFY(!item(window->contentItem(), "heroRegisterButton"));
         QVERIFY(!item(window->contentItem(), "usageCard"));
         QVERIFY(!item(window->contentItem(), "usedText"));
         QVERIFY(item(window->contentItem(), "brandLogo"));
         QVERIFY(item(window->contentItem(), "navOverviewButton"));
         QVERIFY(item(window->contentItem(), "settingsButton"));
+        QVERIFY(!item(window->contentItem(), "accountNavButton"));
         auto *trafficCard = item(window->contentItem(), "trafficCard");
         QVERIFY(trafficCard);
         for (QQuickItem *ancestor = trafficCard; ancestor; ancestor = ancestor->parentItem())
@@ -2610,28 +2612,28 @@ private slots:
         QCOMPARE(glyph->property("iconColor").value<QColor>(), QColor("#ffffff"));
         QCOMPARE(button->property("text").toString(), QString("Connect"));
 
-        // Signed-out connect opens the account sheet; the X button and Escape
-        // both dismiss it.
+        // Signed-out connect opens the human-verification sheet; only the
+        // human check button is offered. The X button and Escape dismiss it.
         const QPoint center = button->mapToScene(QPointF(button->width() / 2, button->height() / 2)).toPoint();
         QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, center);
-        auto *accountDialog = window->findChild<QObject *>("accountDialog");
-        QVERIFY(accountDialog);
-        QTRY_VERIFY(accountDialog->property("opened").toBool());
-        auto *accountContent = accountDialog->property("contentItem").value<QQuickItem *>();
-        QVERIFY(accountContent);
-        QVERIFY(item(accountContent, "registerButton"));
-        QVERIFY(item(accountContent, "humanCheckButton"));
-        QVERIFY(!item(accountContent, "scanChromeButton"));
-        auto *closeAccount = item(accountContent, "accountCloseButton");
-        QVERIFY(closeAccount);
+        auto *loginDialog = window->findChild<QObject *>("loginDialog");
+        QVERIFY(loginDialog);
+        QTRY_VERIFY(loginDialog->property("opened").toBool());
+        auto *loginContent = loginDialog->property("contentItem").value<QQuickItem *>();
+        QVERIFY(loginContent);
+        QVERIFY(item(loginContent, "humanCheckButton"));
+        QVERIFY(!item(loginContent, "registerButton"));
+        QVERIFY(!item(loginContent, "scanChromeButton"));
+        auto *closeLogin = item(loginContent, "loginCloseButton");
+        QVERIFY(closeLogin);
         const QPoint closePoint =
-            closeAccount->mapToScene(QPointF(closeAccount->width() / 2, closeAccount->height() / 2)).toPoint();
+            closeLogin->mapToScene(QPointF(closeLogin->width() / 2, closeLogin->height() / 2)).toPoint();
         QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, closePoint);
-        QTRY_VERIFY(!accountDialog->property("visible").toBool());
-        QMetaObject::invokeMethod(accountDialog, "open");
-        QTRY_VERIFY(accountDialog->property("opened").toBool());
+        QTRY_VERIFY(!loginDialog->property("visible").toBool());
+        QMetaObject::invokeMethod(loginDialog, "open");
+        QTRY_VERIFY(loginDialog->property("opened").toBool());
         QTest::keyClick(window, Qt::Key_Escape);
-        QTRY_VERIFY(!accountDialog->property("visible").toBool());
+        QTRY_VERIFY(!loginDialog->property("visible").toBool());
 
         auto *help = window->findChild<QObject *>("help");
         QVERIFY(help);
@@ -2640,7 +2642,7 @@ private slots:
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!help->property("visible").toBool());
 
-        // Servers page: hidden premium by default, search, lock notice, free pick,
+        // Servers page: unavailable destinations stay hidden, search, pick,
         // empty search state and shortcut-safe search typing.
         auto *locations = window->findChild<QObject *>("locationDialog");
         QVERIFY(locations);
@@ -2659,14 +2661,10 @@ private slots:
         QVERIFY(countLabel);
         QTRY_VERIFY_WITH_TIMEOUT(countLabel->property("text").toString().contains("5"), 5000);
 
+        // There is no premium UI; locked countries never appear in the list.
         backend.setShowPremiumCountries(true);
-        QTRY_VERIFY(item(locationsContent, "pick_FR") != nullptr);
-        auto *frPick = item(locationsContent, "pick_FR");
-        QVERIFY(frPick->property("modelData").toMap().value("locked").toBool());
-        QMetaObject::invokeMethod(frPick, "clicked");
-        QTRY_VERIFY(locations->property("notice").toString().contains("France"));
-        QVERIFY(locations->property("notice").toString().contains("Premium"));
-        QVERIFY(locations->property("opened").toBool());
+        QTest::qWait(50);
+        QVERIFY(item(locationsContent, "pick_FR") == nullptr);
         QCOMPARE(backend.selectedCountry(), QString("GB"));
         backend.setShowPremiumCountries(false);
 
@@ -2713,7 +2711,7 @@ private slots:
         auto *settingsContent = settings->property("contentItem").value<QQuickItem *>();
         QVERIFY(settingsContent);
         QVERIFY(item(settingsContent, "settings_general"));
-        QVERIFY(item(settingsContent, "settings_accounts"));
+        QVERIFY(!item(settingsContent, "settings_accounts"));
         QVERIFY(item(settingsContent, "settings_servers"));
         QVERIFY(item(settingsContent, "settings_connection"));
         QVERIFY(item(settingsContent, "settings_routing"));
@@ -2737,15 +2735,7 @@ private slots:
         settingsSearch->setProperty("text", "");
         QTRY_VERIFY(item(settingsContent, "settings_general") != nullptr);
 
-        // Premium visibility switch persists through the backend.
-        auto *premiumSwitch = item(settingsContent, "showPremiumCountriesSwitch");
-        QVERIFY(premiumSwitch);
-        premiumSwitch->setProperty("checked", true);
-        QMetaObject::invokeMethod(premiumSwitch, "toggled");
-        QTRY_VERIFY(backend.showPremiumCountries());
-        premiumSwitch->setProperty("checked", false);
-        QMetaObject::invokeMethod(premiumSwitch, "toggled");
-        QTRY_VERIFY(!backend.showPremiumCountries());
+        QVERIFY(!item(settingsContent, "showPremiumCountriesSwitch"));
 
         // General subpage: language switch + layout direction, startup switches.
         auto *generalRow = item(settingsContent, "settings_general");
@@ -2799,6 +2789,8 @@ private slots:
         QTRY_VERIFY(proxyMode->property("highlighted").toBool());
         QMetaObject::invokeMethod(systemMode, "clicked");
         QCOMPARE(backend.connectionMethod(), QString("system-proxy"));
+        QTRY_COMPARE(item(window->contentItem(), "homeConnectionMethod")->property("text").toString(),
+                     QString("System proxy"));
         QMetaObject::invokeMethod(proxyMode, "clicked");
         QCOMPARE(backend.connectionMethod(), QString("proxy"));
         auto *portField = item(window->contentItem(), "portField");

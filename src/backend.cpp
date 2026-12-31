@@ -1056,7 +1056,7 @@ void Backend::setCountry(const QString &code) {
     if (!zb::allCountries().contains(cc) || cc == m_country)
         return;
     if (!m_session.isPremium() && !zb::freeCountries().contains(cc)) {
-        setError(tr("%1 needs Tomato VPN Premium. Choose a free country or upgrade your plan.").arg(zb::countryName(cc)));
+        setError(tr("%1 is not available on your current plan.").arg(zb::countryName(cc)));
         return;
     }
     setError(QString());
@@ -1246,7 +1246,7 @@ void Backend::registerWithHumanToken(const QString &token) {
         return;
     m_registering = true;
     setError(QString());
-    setBusy(true, tr("Registering this device…"));
+    setBusy(true, tr("Verifying…"));
     m_api.registerDevice(registrationLabel(), trimmed);
 }
 
@@ -1312,7 +1312,7 @@ void Backend::onApiPuzzle(const QString &challenge, int bits) {
             [this, token] {
                 if (!m_registering)
                     return;
-                setBusy(true, tr("Registering this device…"));
+                setBusy(true, tr("Verifying…"));
                 m_api.registerDevice(registrationLabel(), token);
             },
             Qt::QueuedConnection);
@@ -1401,7 +1401,7 @@ void Backend::refreshSession() {
     if (m_refreshing || !m_signedIn)
         return;
     if (m_session.refreshToken.isEmpty()) {
-        handleSessionLost(tr("This session cannot be refreshed. Register this device again."));
+        handleSessionLost(tr("This session cannot be refreshed. Verify you're human again."));
         return;
     }
     m_refreshing = true;
@@ -1410,7 +1410,7 @@ void Backend::refreshSession() {
 
 void Backend::onApiRefreshSignedOut() {
     m_refreshing = false;
-    handleSessionLost(tr("The session expired. Register this device again."));
+    handleSessionLost(tr("The session expired. Verify you're human again."));
 }
 
 void Backend::onApiRefreshSuspended() {
@@ -1946,7 +1946,7 @@ bool Backend::pickPorts(int &httpPort, int &socksPort, int &apiPort) {
 
 void Backend::connectVpn() {
     if (!m_signedIn) {
-        setError(tr("Register this device first."));
+        setError(tr("Verify you're human first."));
         return;
     }
     if (connected() || connecting())

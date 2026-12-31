@@ -548,7 +548,7 @@ Item {
                         var error = data[2]
                         if (token && token.length > 10) {
                             root.phase = "token"
-                            root.statusText = qsTr("Verified, registering this device…")
+                            root.statusText = qsTr("Verified. Continuing…")
                             root.handedOff = true
                             root.tokenFound(token)
                         } else if (state === "error") {
