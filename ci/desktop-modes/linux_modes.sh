@@ -141,7 +141,21 @@ gsettings set org.gnome.system.proxy mode none || {
 # polkit authentication is replaced by the runner's passwordless sudo.
 cat > "$ROOT/bin/pkexec" <<'PKEXEC'
 #!/bin/sh
-exec sudo -n -- "$@"
+log="${TOMATO_CI_ROOT:-/tmp}/pkexec.log"
+summary=""
+i=0
+for arg in "$@"; do
+  i=$((i + 1))
+  if [ "$i" -le 2 ]; then
+    one_line="$(printf '%s' "$arg" | tr '\n' ' ' | cut -c1-160)"
+    summary="$summary arg$i=[$one_line]"
+  fi
+done
+printf '%s PKEXEC_START%s\n' "$(date +%s)" "$summary" >> "$log" 2>/dev/null || true
+sudo -n -- "$@" >> "$log" 2>&1
+rc=$?
+printf '%s PKEXEC_END rc=%s%s\n' "$(date +%s)" "$rc" "$summary" >> "$log" 2>/dev/null || true
+exit "$rc"
 PKEXEC
 chmod +x "$ROOT/bin/pkexec"
 {
@@ -189,7 +203,7 @@ proxyInbound=mixed
 proxyPort=$port
 blockQuic=false
 blockIpv6=false
-bypassList=127.0.0.1/32,1.1.1.1/32
+bypassList="127.0.0.1/32,1.1.1.1/32"
 logLevel=debug
 connectTimeoutSec=5
 tunMtu=1500
@@ -208,6 +222,21 @@ JSON
 
 find_tun_iface() {
   ip -o -4 addr show 2>/dev/null | awk '$4 ~ /^172\.31\.255\.1\// { print $2; exit }'
+}
+
+singbox_running_for_config() {
+  local cfg="$1"
+  ps -eo comm=,args= | awk -v cfg="$cfg" '
+    $1 == "sing-box" && index($0, cfg) { found = 1 }
+    END { exit found ? 0 : 1 }
+  '
+}
+
+singbox_process_lines() {
+  local cfg="$1"
+  ps -eo pid=,ppid=,stat=,user=,comm=,args= | awk -v cfg="$cfg" '
+    $5 == "sing-box" && index($0, cfg) { print }
+  '
 }
 
 read_iface_stat() {
@@ -326,7 +355,7 @@ PY
     fi
 
     local proc_lines
-    proc_lines="$(ps -eo pid=,user=,args= | grep -F -- "$APP/usr/bin/sing-box run -c $cfg" | grep -v grep || true)"
+    proc_lines="$(singbox_process_lines "$cfg")"
     printf '%s\n' "$proc_lines" > "$eid-singbox-process.txt"
     if [ -n "$proc_lines" ]; then
       ok "sing-box process running: $(printf '%s' "$proc_lines" | head -n1)"
@@ -462,6 +491,13 @@ PY
   esac
 
   # Disconnect and verify the app tears down the engine, interface and proxy.
+  if [ -f "$DATA_DIR/sing-box.pid" ]; then
+    {
+      ls -l "$DATA_DIR/sing-box.pid"
+      printf 'pidfile=%s\n' "$(cat "$DATA_DIR/sing-box.pid" 2>&1)"
+    } > "$eid-pidfile-before-disconnect.txt" 2>&1 || true
+  fi
+  singbox_process_lines "$cfg_path" > "$eid-singbox-before-disconnect.txt" 2>&1 || true
   disconnect_out="$(CLI disconnect 2>&1 || true)"
   printf '%s\n' "$disconnect_out" > "$eid-disconnect.txt"
 
@@ -493,7 +529,7 @@ PY
 
   local procs_gone=0
   for _ in $(seq 1 100); do
-    if ! ps -eo args= | grep -Fq -- "$APP/usr/bin/sing-box run -c $cfg_path"; then
+    if ! singbox_running_for_config "$cfg_path"; then
       procs_gone=1
       break
     fi
@@ -503,7 +539,7 @@ PY
     ok "sing-box process stopped after disconnect"
   else
     bad "sing-box process stopped after disconnect"
-    ps -eo pid=,user=,args= | grep -F -- "$cfg_path" > "$eid-stuck-singbox.txt" 2>&1 || true
+    singbox_process_lines "$cfg_path" > "$eid-stuck-singbox.txt" 2>&1 || true
   fi
 
   if [ "$label" = "tunnel" ]; then
@@ -554,6 +590,7 @@ PY
   cp "$LOGS/$MODE-app.log" "$eid-app.log" 2>/dev/null || true
   cp "$DATA_DIR/settings.ini" "$eid-settings-after.ini" 2>/dev/null || true
   cp "$DATA_DIR/sing-box.json" "$eid-sing-box-after.json" 2>/dev/null || true
+  cp "$ROOT/pkexec.log" "$eid-pkexec.log" 2>/dev/null || true
 
   TOTAL_MODES=$((TOTAL_MODES + 1))
   if [ "$MODE_FAILURES" -eq 0 ]; then

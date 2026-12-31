@@ -94,10 +94,24 @@ function Invoke-Cli {
 
 function Run-Curl {
     param([string[]]$CurlArgs)
-    $raw = @(& curl.exe @CurlArgs 2>&1)
-    $rc = $LASTEXITCODE
+    $previousErrorAction = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $raw = @(& curl.exe @CurlArgs 2>&1)
+        $rc = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $previousErrorAction
+    }
     $text = ($raw | ForEach-Object { $_.ToString() }) -join "`n"
     return [pscustomobject]@{ ExitCode = $rc; Output = $text.TrimEnd() }
+}
+
+function Test-CommandLineContainsPath {
+    param([string]$CommandLine, [string]$TargetPath)
+    if (-not $CommandLine -or -not $TargetPath) { return $false }
+    $normalizedCommand = $CommandLine.Replace('/', '\').ToLowerInvariant()
+    $normalizedPath = $TargetPath.Replace('/', '\').ToLowerInvariant()
+    return $normalizedCommand.Contains($normalizedPath)
 }
 
 function Get-ProxyRegistrySnapshot {
@@ -130,7 +144,7 @@ function Restore-ProxyRegistry {
 function Stop-SingBoxForProfile {
     try {
         $remaining = @(Get-CimInstance Win32_Process -Filter "Name = 'sing-box.exe'" -ErrorAction SilentlyContinue |
-            Where-Object { $_.CommandLine -and $_.CommandLine.ToLower().Contains($AppData.ToLower()) })
+            Where-Object { Test-CommandLineContainsPath -CommandLine $_.CommandLine -TargetPath $AppData })
         foreach ($proc in $remaining) {
             try { Stop-Process -Id $proc.ProcessId -Force -ErrorAction SilentlyContinue } catch {}
             Start-Sleep -Milliseconds 100
@@ -205,7 +219,7 @@ proxyInbound=mixed
 proxyPort=$Port
 blockQuic=false
 blockIpv6=false
-bypassList=127.0.0.1/32,1.1.1.1/32
+bypassList="127.0.0.1/32,1.1.1.1/32"
 logLevel=debug
 connectTimeoutSec=5
 tunMtu=1500
@@ -314,10 +328,38 @@ function Invoke-Mode {
         if (Test-Path -LiteralPath $appErr) { Get-Content -LiteralPath $appErr -Tail 40 | Write-Host }
     }
 
-    $statusAfter = (Invoke-Cli @('status')).Text.Trim()
+    $statusAfter = ''
+    $statusReachable = $false
+    for ($i = 0; $i -lt 40; $i++) {
+        $statusAfter = (Invoke-Cli @('status')).Text.Trim()
+        if ($statusAfter -match '(?m)^Connection method:') {
+            $statusReachable = $true
+            break
+        }
+        $Global:AppProc.Refresh()
+        if ($Global:AppProc.HasExited) { break }
+        Start-Sleep -Milliseconds 250
+    }
     Set-Content -LiteralPath "$eid-after-connect-status.txt" -Value $statusAfter -Encoding utf8
+    Check-True $statusReachable 'connected status: control socket reachable'
     Check-Contains $statusAfter "Connection method: $Method" "connected status: connection method is $Method"
     Check-Contains $statusAfter 'Proxy inbound: mixed' 'connected status: proxy inbound is mixed'
+    $Global:AppProc.Refresh()
+    if ($Global:AppProc.HasExited) {
+        $exitInfo = "pid=$($Global:AppProc.Id) exited=true exitCode=$($Global:AppProc.ExitCode)"
+        Set-Content -LiteralPath "$eid-app-after-connect.txt" -Value $exitInfo -Encoding utf8
+        Write-Bad "app process still running after connect ($exitInfo)"
+        try {
+            $since = (Get-Date).AddMinutes(-5)
+            $events = @(Get-WinEvent -FilterHashtable @{LogName = 'Application'; StartTime = $since} -ErrorAction SilentlyContinue |
+                Where-Object { $_.Message -match 'zoneblade' -or $_.ProviderName -match 'Application Error|Windows Error Reporting' } |
+                Select-Object -First 10 | Format-List TimeCreated, ProviderName, Id, Message | Out-String)
+            Set-Content -LiteralPath "$eid-app-crash-events.txt" -Value ($events -join "`n") -Encoding utf8
+        } catch {}
+    } else {
+        Set-Content -LiteralPath "$eid-app-after-connect.txt" -Value "pid=$($Global:AppProc.Id) exited=false" -Encoding utf8
+        Write-Ok 'app process still running after connect'
+    }
 
     if ($ready) {
         Copy-Item -Force -LiteralPath $cfgPath -Destination "$eid-sing-box.json"
@@ -332,7 +374,7 @@ function Invoke-Mode {
         }
 
         $singProcs = @(Get-CimInstance Win32_Process -Filter "Name = 'sing-box.exe'" -ErrorAction SilentlyContinue |
-            Where-Object { $_.CommandLine -and $_.CommandLine.ToLower().Contains($cfgPath.ToLower()) })
+            Where-Object { Test-CommandLineContainsPath -CommandLine $_.CommandLine -TargetPath $cfgPath })
         $procLines = @()
         foreach ($sp in $singProcs) {
             $owner = ''
@@ -477,7 +519,7 @@ function Invoke-Mode {
     $procsGone = $false
     for ($i = 0; $i -lt 100; $i++) {
         $remaining = @(Get-CimInstance Win32_Process -Filter "Name = 'sing-box.exe'" -ErrorAction SilentlyContinue |
-            Where-Object { $_.CommandLine -and $_.CommandLine.ToLower().Contains($cfgPath.ToLower()) })
+            Where-Object { Test-CommandLineContainsPath -CommandLine $_.CommandLine -TargetPath $cfgPath })
         if ($remaining.Count -eq 0) {
             $procsGone = $true
             break
