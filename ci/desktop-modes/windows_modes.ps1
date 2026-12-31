@@ -467,7 +467,7 @@ function Invoke-Mode {
                     $routeIndices = @($foundRoutes | ForEach-Object { [int]$_.InterfaceIndex })
                     Check-True ($routeIndices -contains $ifaceIndex) 'Windows route lookup for 1.1.1.1 points at TUN interface'
 
-                    $statsBefore = Get-NetAdapterStatistics -InterfaceIndex $ifaceIndex
+                    $statsBefore = Get-NetAdapterStatistics -Name $adapter.Name
                     $sentBefore = [int64]$statsBefore.SentBytes
                     $recvBefore = [int64]$statsBefore.ReceivedBytes
                     $traceHdr = Join-Path $Evidence "$Label-trace-headers.txt"
@@ -479,7 +479,7 @@ function Invoke-Mode {
                     Check-True $traceOk "bypassed HTTP request through TUN completed (HTTP $traceCode, rc=$($trace.ExitCode))"
 
                     Start-Sleep -Milliseconds 500
-                    $statsAfter = Get-NetAdapterStatistics -InterfaceIndex $ifaceIndex
+                    $statsAfter = Get-NetAdapterStatistics -Name $adapter.Name
                     $sentAfter = [int64]$statsAfter.SentBytes
                     $recvAfter = [int64]$statsAfter.ReceivedBytes
                     Set-Content -LiteralPath "$eid-tun-stats.txt" -Encoding utf8 -Value "sent_before=$sentBefore sent_after=$sentAfter received_before=$recvBefore received_after=$recvAfter"
