@@ -1,37 +1,97 @@
-name: Desktop modes test
+name: Release installer desktop modes test
 
 # Temporary branch-only live verification for the three desktop connection
-# modes (System Proxy, Proxy Server and Tunnel) on Linux and Windows. It must
-# never run on master/main because Release publishes on every master push.
+# modes (System Proxy, Proxy Server and Tunnel) using the published release
+# installers on Linux and Windows. It must never run on master/main because
+# Release publishes on every master push.
 on:
   push:
-    branches: [ci/desktop-modes]
+    branches: [ci/installer-modes]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Release tag to install (empty = GitHub latest release)'
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: read
 
 jobs:
-  linux:
-    name: Linux desktop modes
+  resolve:
+    name: Resolve target release
     runs-on: ubuntu-22.04
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+      version: ${{ steps.release.outputs.version }}
+    steps:
+      - name: Resolve release and verify installer assets
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          api="${GITHUB_API_URL:-https://api.github.com}"
+          auth="Authorization: Bearer $GH_TOKEN"
+          if [ -n "${INPUT_TAG:-}" ]; then
+            tag="$INPUT_TAG"
+          else
+            tag="$(curl -fsSL -H "$auth" -H 'Accept: application/vnd.github+json' \
+              "$api/repos/$REPO/releases/latest" | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"])')"
+          fi
+          case "$tag" in
+            v*) ;;
+            *) tag="v$tag" ;;
+          esac
+          version="${tag#v}"
+          release_json="$RUNNER_TEMP/release.json"
+          curl -fsSL -H "$auth" -H 'Accept: application/vnd.github+json' \
+            "$api/repos/$REPO/releases/tags/$tag" -o "$release_json"
+          python3 - "$release_json" "$tag" "$version" <<'PY'
+          import json, sys
+          path, tag, version = sys.argv[1:]
+          with open(path, "r", encoding="utf-8") as handle:
+              release = json.load(handle)
+          if release.get("tag_name") != tag:
+              raise SystemExit(f"release tag mismatch: requested {tag}, got {release.get('tag_name')}")
+          if release.get("draft"):
+              raise SystemExit(f"release {tag} is a draft")
+          names = {asset["name"] for asset in release.get("assets", [])}
+          required = {
+              "SHA256SUMS",
+              f"TomatoVPN-{version}-linux-x64.tar.gz",
+              f"TomatoVPN-Setup-{version}.exe",
+          }
+          missing = sorted(required - names)
+          if missing:
+              raise SystemExit(f"release {tag} is missing assets: {missing}")
+          print(f"Resolved release {tag} (published {release.get('published_at')})")
+          print("Verified required assets: " + ", ".join(sorted(required)))
+          PY
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  linux:
+    name: Linux installed release modes
+    needs: resolve
+    runs-on: ubuntu-22.04
+    env:
+      RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+      RELEASE_VERSION: ${{ needs.resolve.outputs.version }}
+      INSTALL_ROOT: ${{ runner.temp }}/tomato-installer-linux
+      EVIDENCE_DIR: ${{ runner.temp }}/desktop-linux-evidence
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Qt 6
-        uses: jurplel/install-qt-action@v4
-        with:
-          version: '6.8.3'
-          arch: linux_gcc_64
-          modules: 'qtwebengine qtwebchannel qtpositioning'
-          cache: true
-          cache-key-prefix: install-qt-action-webengine2
-
-      - name: Install build and TUN test dependencies
+      - name: Install runtime and TUN test dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential cmake ninja-build pkg-config file curl \
-            libgl1-mesa-dev libxkbcommon-dev libxkbcommon-x11-0 \
+            ca-certificates curl file python3 tar gzip \
+            libxkbcommon-x11-0 \
             libnss3 libnspr4 libasound2 libgbm1 libdrm2 \
             libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
             libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 \
@@ -47,97 +107,265 @@ jobs:
             dbus dbus-x11 dconf-cli dconf-gsettings-backend \
             libglib2.0-bin gsettings-desktop-schemas iproute2 procps
 
-      - name: Build portable Linux package
-        env:
-          ZONEBLADE_SKIP_APPIMAGE: '1'
-        run: bin/package-linux
-
-      - name: Extract package
+      - name: Download release installer script and checksum manifest
         run: |
           set -euo pipefail
-          tarball="$(ls dist/TomatoVPN-*-linux-x64.tar.gz)"
-          mkdir -p "$RUNNER_TEMP/tomato-ci-linux-app"
-          tar -C "$RUNNER_TEMP/tomato-ci-linux-app" -xzf "$tarball"
-          appdir="$(find "$RUNNER_TEMP/tomato-ci-linux-app" -mindepth 1 -maxdepth 1 -type d | head -n1)"
-          test -x "$appdir/AppRun"
-          test -x "$appdir/usr/bin/sing-box"
-          ls -l "$appdir/AppRun" "$appdir/usr/bin/zoneblade" "$appdir/usr/bin/sing-box" /dev/net/tun
-          echo "APP_DIR=$appdir" >> "$GITHUB_ENV"
+          mkdir -p "$INSTALL_ROOT" "$EVIDENCE_DIR"
+          installer="$INSTALL_ROOT/installer.sh"
+          curl -fsSL "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$RELEASE_TAG/installer.sh" -o "$installer"
+          curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG/SHA256SUMS" -o "$INSTALL_ROOT/SHA256SUMS"
+          {
+            echo "release_tag=$RELEASE_TAG"
+            echo "release_version=$RELEASE_VERSION"
+            echo "installer_url=https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$RELEASE_TAG/installer.sh"
+            echo "release_asset=TomatoVPN-$RELEASE_VERSION-linux-x64.tar.gz"
+            sha256sum "$installer" "$INSTALL_ROOT/SHA256SUMS"
+            grep -F "TomatoVPN-$RELEASE_VERSION-linux-x64.tar.gz" "$INSTALL_ROOT/SHA256SUMS"
+          } | tee "$EVIDENCE_DIR/installer-linux-download.txt"
+          chmod +x "$installer"
 
-      - name: Test System Proxy, Proxy Server and Tunnel modes
+      - name: Install release with installer.sh
+        run: |
+          set -euo pipefail
+          install="$INSTALL_ROOT/opt"
+          sandbox="$INSTALL_ROOT/sandbox-home"
+          mkdir -p "$sandbox" "$install/bin" "$INSTALL_ROOT/xdg-data" "$INSTALL_ROOT/xdg-config" "$INSTALL_ROOT/xdg-cache"
+          {
+            echo "Installing $RELEASE_TAG with installer.sh into $install"
+            env \
+              HOME="$sandbox" \
+              XDG_DATA_HOME="$INSTALL_ROOT/xdg-data" \
+              XDG_CONFIG_HOME="$INSTALL_ROOT/xdg-config" \
+              XDG_CACHE_HOME="$INSTALL_ROOT/xdg-cache" \
+              TOMATO_REPO="$GITHUB_REPOSITORY" \
+              bash "$INSTALL_ROOT/installer.sh" \
+                --yes --no-launch \
+                --version "$RELEASE_VERSION" \
+                --dir "$install" \
+                --bin-dir "$install/bin"
+          } 2>&1 | tee "$EVIDENCE_DIR/installer-linux.log"
+          test -x "$install/bin/tomato"
+          test -x "$install/app/AppRun"
+          test -x "$install/app/usr/bin/zoneblade"
+          test -x "$install/app/usr/bin/sing-box"
+          installed_version="$(tr -d '[:space:]' < "$install/app/usr/share/tomato/VERSION")"
+          test "$installed_version" = "$RELEASE_VERSION"
+          desktop_file="$INSTALL_ROOT/xdg-data/applications/zoneblade.desktop"
+          icon_file="$INSTALL_ROOT/xdg-data/icons/hicolor/scalable/apps/zoneblade.svg"
+          test -f "$desktop_file"
+          test -f "$icon_file"
+          grep -Fq "Exec=\"$install/bin/tomato\"" "$desktop_file"
+          grep -Fq "Checksum verified." "$EVIDENCE_DIR/installer-linux.log"
+          {
+            echo "release_tag=$RELEASE_TAG"
+            echo "release_version=$RELEASE_VERSION"
+            echo "install_dir=$install"
+            echo "launcher=$install/bin/tomato"
+            echo "installed_version=$installed_version"
+            echo "desktop_file=$desktop_file"
+            ls -l "$install/bin/tomato" "$install/app/AppRun" "$install/app/usr/bin/zoneblade" "$install/app/usr/bin/sing-box" "$desktop_file" "$icon_file"
+            sha256sum "$install/bin/tomato" "$install/app/usr/bin/zoneblade" "$install/app/usr/bin/sing-box" "$install/app/usr/share/tomato/installer.sh"
+          } > "$EVIDENCE_DIR/installer-linux-installed.txt"
+          cat "$EVIDENCE_DIR/installer-linux-installed.txt"
+
+      - name: Test installed app in System Proxy, Proxy Server and Tunnel modes
         env:
           TOMATO_EVIDENCE_DIR: ${{ runner.temp }}/desktop-linux-evidence
-        run: bash ci/desktop-modes/linux_modes.sh "$APP_DIR"
+          TOMATO_CI_EXPECTED_VERSION: ${{ needs.resolve.outputs.version }}
+        run: |
+          set -euo pipefail
+          bash ci/desktop-modes/linux_modes.sh \
+            "$INSTALL_ROOT/opt/bin/tomato" \
+            "$INSTALL_ROOT/opt/app"
 
       - name: Upload Linux evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: desktop-modes-linux-evidence
+          name: desktop-modes-linux-release-installer-evidence
           path: ${{ runner.temp }}/desktop-linux-evidence
           if-no-files-found: warn
 
   windows:
-    name: Windows desktop modes
+    name: Windows installed release modes
+    needs: resolve
     runs-on: windows-latest
-    defaults:
-      run:
-        shell: bash
+    env:
+      RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+      RELEASE_VERSION: ${{ needs.resolve.outputs.version }}
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Qt 6
-        uses: jurplel/install-qt-action@v4
-        with:
-          version: '6.8.3'
-          arch: win64_msvc2022_64
-          cache: true
-
-      - name: Set up the MSVC environment
-        uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: x64
-
-      - name: Download sing-box 1.14.12
+      - name: Download and verify Windows release installer
         shell: pwsh
         run: |
-          $version = '1.14.12'
-          $archive = Join-Path $env:RUNNER_TEMP "sing-box-$version-windows-amd64.zip"
-          $dest = Join-Path $env:RUNNER_TEMP "sing-box-$version"
-          $url = "https://github.com/SagerNet/sing-box/releases/download/v$version/sing-box-$version-windows-amd64.zip"
-          Invoke-WebRequest -Uri $url -OutFile $archive
-          Expand-Archive -Path $archive -DestinationPath $dest -Force
-          $dir = Get-ChildItem $dest -Directory | Select-Object -First 1
-          if (-not $dir) { throw "sing-box archive did not contain a folder" }
-          $path = $dir.FullName -replace '\\', '/'
-          "ZONEBLADE_SINGBOX_DIR=$path" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-
-      - name: Build and stage Windows app
-        env:
-          ZONEBLADE_WIN_GENERATOR: Ninja
-        run: bin/build-windows
-
-      - name: Verify staged app
-        shell: pwsh
-        run: |
-          $dist = (Resolve-Path 'build/windows/dist').Path
-          foreach ($name in @('zoneblade.exe', 'sing-box.exe', 'libcronet.dll', 'wintun.dll', 'Qt6Core.dll', 'platforms\qwindows.dll')) {
-            $path = Join-Path $dist $name
-            if (-not (Test-Path -LiteralPath $path)) { throw "staged app is missing $name" }
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $dir = Join-Path $env:RUNNER_TEMP 'tomato-installer-windows'
+          $evid = Join-Path $env:RUNNER_TEMP 'desktop-windows-evidence'
+          New-Item -ItemType Directory -Force -Path $dir, $evid | Out-Null
+          $asset = "TomatoVPN-Setup-$env:RELEASE_VERSION.exe"
+          $setup = Join-Path $dir $asset
+          $base = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:RELEASE_TAG"
+          $sumsPath = Join-Path $dir 'SHA256SUMS'
+          Invoke-WebRequest -Uri "$base/SHA256SUMS" -OutFile $sumsPath
+          Invoke-WebRequest -Uri "$base/$asset" -OutFile $setup
+          $expected = $null
+          foreach ($line in Get-Content -LiteralPath $sumsPath) {
+              if ($line -match '^([0-9a-fA-F]{64})\s+\*?(.+?)\s*$' -and $Matches[2] -eq $asset) {
+                  $expected = $Matches[1].ToLowerInvariant()
+                  break
+              }
           }
-          Get-ChildItem -LiteralPath $dist | Select-Object Name, Length | Format-Table -AutoSize
-          "APP_DIR=$dist" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          if (-not $expected) { throw "SHA256SUMS does not contain $asset" }
+          $actual = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) {
+              throw "Checksum mismatch for $asset (expected $expected, got $actual)"
+          }
+          $sig = Get-AuthenticodeSignature -LiteralPath $setup
+          @(
+              "release_tag=$env:RELEASE_TAG"
+              "release_version=$env:RELEASE_VERSION"
+              "asset=$asset"
+              "url=$base/$asset"
+              "size=$((Get-Item -LiteralPath $setup).Length)"
+              "sha256_expected=$expected"
+              "sha256_actual=$actual"
+              "authenticode_status=$($sig.Status)"
+          ) | Set-Content -LiteralPath (Join-Path $evid 'installer-windows-download.txt') -Encoding utf8
+          Get-Content -LiteralPath (Join-Path $evid 'installer-windows-download.txt') | Write-Host
 
-      - name: Test System Proxy, Proxy Server and Tunnel modes
+      - name: Install Windows release with Setup exe
         shell: pwsh
         run: |
-          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\ci\desktop-modes\windows_modes.ps1 -AppDir $env:APP_DIR
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'tomato-installer-windows'
+          $evid = Join-Path $env:RUNNER_TEMP 'desktop-windows-evidence'
+          $asset = "TomatoVPN-Setup-$env:RELEASE_VERSION.exe"
+          $setup = Join-Path $dir $asset
+          $psi = New-Object System.Diagnostics.ProcessStartInfo
+          $psi.FileName = $setup
+          $psi.Arguments = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-'
+          $psi.WorkingDirectory = $dir
+          $psi.UseShellExecute = $false
+          $setupProc = [System.Diagnostics.Process]::Start($psi)
+          if (-not $setupProc.WaitForExit(180000)) {
+              try { $setupProc.Kill() } catch {}
+              throw 'release installer timed out after 180 seconds'
+          }
+          $setupExit = $setupProc.ExitCode
+          if ($setupExit -ne 0) {
+              throw "release installer exited with code $setupExit"
+          }
+
+          $entry = Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue |
+              ForEach-Object { Get-ItemProperty -LiteralPath $_.PSPath } |
+              Where-Object { $_.DisplayName -eq 'Tomato VPN' } |
+              Select-Object -First 1
+          if (-not $entry) { throw 'Tomato VPN uninstall registration was not created' }
+          $installDir = if ($entry.PSObject.Properties.Name -contains 'InstallLocation' -and $entry.InstallLocation) {
+              ([string]$entry.InstallLocation).TrimEnd('\')
+          } else {
+              Join-Path $env:LOCALAPPDATA 'Programs\Tomato VPN'
+          }
+          if (-not (Test-Path -LiteralPath $installDir)) {
+              throw "installed directory does not exist: $installDir"
+          }
+          $expectedDir = Join-Path $env:LOCALAPPDATA 'Programs\Tomato VPN'
+          if (-not [StringComparer]::OrdinalIgnoreCase.Equals($installDir, $expectedDir)) {
+              throw "unexpected install directory: $installDir (expected $expectedDir)"
+          }
+          if ([string]$entry.DisplayVersion -ne $env:RELEASE_VERSION) {
+              throw "installed version is $($entry.DisplayVersion), expected $env:RELEASE_VERSION"
+          }
+          $requiredFiles = @(
+              'zoneblade.exe', 'sing-box.exe', 'libcronet.dll', 'wintun.dll',
+              'Qt6Core.dll', 'platforms\qwindows.dll', 'unins000.exe'
+          )
+          foreach ($name in $requiredFiles) {
+              $path = Join-Path $installDir $name
+              if (-not (Test-Path -LiteralPath $path)) {
+                  throw "installed app is missing $name"
+              }
+          }
+          $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'Tomato VPN.lnk'
+          if (-not (Test-Path -LiteralPath $shortcut)) {
+              throw "Start Menu shortcut was not created at $shortcut"
+          }
+
+          # Inno Setup's [Run] entry starts the installed app silently. Record
+          # and stop that instance so the mode test can launch the app itself
+          # with its isolated profile and control socket.
+          $launched = @()
+          for ($i = 0; $i -lt 80; $i++) {
+              $launched = @(Get-CimInstance Win32_Process -Filter "Name = 'zoneblade.exe'" -ErrorAction SilentlyContinue |
+                  Where-Object {
+                      $_.ExecutablePath -and
+                      $_.ExecutablePath.StartsWith($installDir, [StringComparison]::OrdinalIgnoreCase)
+                  })
+              if ($launched.Count -gt 0) { break }
+              Start-Sleep -Milliseconds 250
+          }
+          $launchDesc = if ($launched.Count -gt 0) {
+              ($launched | ForEach-Object { "pid=$($_.ProcessId) path=$($_.ExecutablePath)" }) -join '; '
+          } else {
+              'none observed'
+          }
+          foreach ($proc in $launched) {
+              try { Stop-Process -Id $proc.ProcessId -Force -ErrorAction SilentlyContinue } catch {}
+          }
+          for ($i = 0; $i -lt 40; $i++) {
+              $remaining = @(Get-CimInstance Win32_Process -Filter "Name = 'zoneblade.exe'" -ErrorAction SilentlyContinue |
+                  Where-Object {
+                      $_.ExecutablePath -and
+                      $_.ExecutablePath.StartsWith($installDir, [StringComparison]::OrdinalIgnoreCase)
+                  })
+              if ($remaining.Count -eq 0) { break }
+              foreach ($proc in $remaining) {
+                  try { Stop-Process -Id $proc.ProcessId -Force -ErrorAction SilentlyContinue } catch {}
+              }
+              Start-Sleep -Milliseconds 250
+          }
+
+          $fileLines = @()
+          foreach ($name in ($requiredFiles + @('LICENSE', 'LICENSE-sing-box.txt'))) {
+              $item = Get-Item -LiteralPath (Join-Path $installDir $name)
+              $fileLines += "$name size=$($item.Length)"
+          }
+          $hashes = foreach ($name in @('zoneblade.exe', 'sing-box.exe', 'libcronet.dll')) {
+              $hash = (Get-FileHash -LiteralPath (Join-Path $installDir $name) -Algorithm SHA256).Hash.ToLowerInvariant()
+              "$hash  $name"
+          }
+          @(
+              "release_tag=$env:RELEASE_TAG"
+              "release_version=$env:RELEASE_VERSION"
+              "installer_exit_code=$setupExit"
+              "uninstall_key=$($entry.PSPath)"
+              "uninstall_display_name=$($entry.DisplayName)"
+              "uninstall_display_version=$($entry.DisplayVersion)"
+              "install_location=$installDir"
+              "start_menu_shortcut=$shortcut"
+              "installer_auto_launch=$launchDesc"
+              'installed_files:'
+              $fileLines
+              'sha256:'
+              $hashes
+          ) | Set-Content -LiteralPath (Join-Path $evid 'installer-windows-installed.txt') -Encoding utf8
+          Get-Content -LiteralPath (Join-Path $evid 'installer-windows-installed.txt') | Write-Host
+          "APP_DIR=$installDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Test installed app in System Proxy, Proxy Server and Tunnel modes
+        shell: pwsh
+        env:
+          EXPECTED_VERSION: ${{ needs.resolve.outputs.version }}
+        run: |
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\ci\desktop-modes\windows_modes.ps1 -AppDir $env:APP_DIR -ExpectedVersion $env:EXPECTED_VERSION
           exit $LASTEXITCODE
 
       - name: Upload Windows evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: desktop-modes-windows-evidence
+          name: desktop-modes-windows-release-installer-evidence
           path: ${{ runner.temp }}/desktop-windows-evidence
           if-no-files-found: warn

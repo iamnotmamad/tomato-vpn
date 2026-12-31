@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory = $true)]
-    [string]$AppDir
+    [string]$AppDir,
+    [string]$ExpectedVersion = ''
 )
 
 Set-StrictMode -Version Latest
@@ -20,7 +21,6 @@ $Root = Join-Path $env:RUNNER_TEMP ("tomato-ci-windows-" + $PID)
 $Evidence = Join-Path $env:RUNNER_TEMP 'desktop-windows-evidence'
 $Logs = Join-Path $Evidence 'logs'
 
-Remove-Item -Recurse -Force -LiteralPath $Evidence -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force -Path $Root, $Evidence, $Logs | Out-Null
 Remove-Item -Recurse -Force -LiteralPath $AppDataBackup -ErrorAction SilentlyContinue
 
@@ -31,6 +31,7 @@ $Global:ModesTested = 0
 $Global:ModesPassed = 0
 $Global:AppProc = $null
 $Global:MockProc = $null
+$script:VersionOutput = ''
 $script:AppDataExisted = $false
 $script:HaveRegistryBackup = $false
 $script:OrigProxyEnable = $null
@@ -620,17 +621,22 @@ try {
     Remove-ItemProperty -Path $RegPath -Name ProxyServer -ErrorAction SilentlyContinue
     Remove-ItemProperty -Path $RegPath -Name ProxyOverride -ErrorAction SilentlyContinue
 
+    $script:VersionOutput = (Invoke-Cli @('version')).Text.Trim()
     $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
     $uac = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -ErrorAction SilentlyContinue).EnableLUA
     @(
         "AppDir=$AppDir"
-        "ExeVersionOutput: $((Invoke-Cli @('version')).Text.Trim())"
+        "ExeVersionOutput: $($script:VersionOutput)"
         "RunnerPrincipalAdmin=$isAdmin"
         "UAC_EnableLUA=$uac"
         "AppData=$AppData"
         "APPDATA=$($env:APPDATA)"
     ) | Set-Content -LiteralPath (Join-Path $Evidence 'host-info.txt') -Encoding utf8
     Get-Content -LiteralPath (Join-Path $Evidence 'host-info.txt') | Write-Host
+    if ($ExpectedVersion) {
+        $versionPattern = 'Tomato VPN\s+' + [regex]::Escape($ExpectedVersion) + '(\s|$)'
+        Check-True ($script:VersionOutput -match $versionPattern) "installed version matches release $ExpectedVersion ($($script:VersionOutput))"
+    }
 
     $probeOut = Join-Path $Root 'elevation-probe.txt'
     $probeScript = Join-Path $Root 'elevation-probe.ps1'
@@ -687,6 +693,7 @@ whoami | Out-File -FilePath "__OUT__" -Encoding ascii
 $summary = @(
     "Platform: windows"
     "App: $AppDir"
+    "Version: $($script:VersionOutput)"
     "Modes tested: $($Global:ModesTested)"
     "Modes passed: $($Global:ModesPassed)"
     "Total failing checks: $($Global:TotalFailures)"

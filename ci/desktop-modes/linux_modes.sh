@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 # Live Linux desktop test for System Proxy, Proxy Server and Tunnel modes.
 #
-# Usage: bash ci/desktop-modes/linux_modes.sh /path/to/extracted/TomatoVPN-linux-x64
+# Usage: bash ci/desktop-modes/linux_modes.sh <installed tomato launcher> <installed app dir>
+#
+# The launcher is the wrapper created by installer.sh (for example
+# <install-dir>/bin/tomato); the app dir is <install-dir>/app. The test starts
+# the installed launcher itself, never an extracted source/portable build.
 #
 # The job runner provides passwordless sudo. For the real TUN/elevation code
 # path we put a tiny pkexec wrapper on PATH that forwards pkexec's arguments to
@@ -10,7 +14,8 @@
 
 set -u -o pipefail
 
-APP="${1:?usage: linux_modes.sh <extracted app dir>}"
+LAUNCHER="${1:?usage: linux_modes.sh <installed tomato launcher> <installed app dir>}"
+APP="${2:?usage: linux_modes.sh <installed tomato launcher> <installed app dir>}"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 SELF="$SCRIPT_DIR/$(basename "$0")"
 
@@ -26,7 +31,7 @@ if [ -z "${TOMATO_CI_INSIDE:-}" ]; then
     XDG_CACHE_HOME="$ROOT/cache" \
     XDG_RUNTIME_DIR="$ROOT/runtime" \
     XDG_DATA_HOME="$ROOT/data" \
-    dbus-run-session -- bash "$SELF" "$APP"
+    dbus-run-session -- bash "$SELF" "$LAUNCHER" "$APP"
 fi
 
 ROOT="${TOMATO_CI_ROOT:?}"
@@ -84,7 +89,7 @@ check_eq() {
 }
 
 CLI() {
-  "$APP/AppRun" --cli "$@"
+  "$LAUNCHER" "$@"
 }
 
 cleanup() {
@@ -104,7 +109,6 @@ cleanup() {
     wait "$MOCK_PID" 2>/dev/null || true
   fi
   if [ -n "${TOMATO_EVIDENCE_DIR:-}" ]; then
-    rm -rf "$TOMATO_EVIDENCE_DIR"
     mkdir -p "$TOMATO_EVIDENCE_DIR"
     cp -a "$EVID/." "$TOMATO_EVIDENCE_DIR/" 2>/dev/null || true
     cp -a "$LOGS/." "$TOMATO_EVIDENCE_DIR/" 2>/dev/null || true
@@ -114,12 +118,26 @@ cleanup() {
 trap cleanup EXIT
 
 echo "== Linux desktop mode test =="
+echo "LAUNCHER=$LAUNCHER"
 echo "APP=$APP"
 echo "ROOT=$ROOT"
 echo "gsettings=$(command -v gsettings || true)"
 echo "dbus-run-session session: DBUS_SESSION_BUS_ADDRESS=${DBUS_SESSION_BUS_ADDRESS:-<unset>}"
-"$APP/AppRun" --cli version > "$EVID/version.txt" 2>&1 || true
+{
+  echo "launcher=$LAUNCHER"
+  echo "launcher_realpath=$(readlink -f "$LAUNCHER" 2>/dev/null || true)"
+  echo "app=$APP"
+  echo "app_realpath=$(readlink -f "$APP" 2>/dev/null || true)"
+  ls -ld "$LAUNCHER" "$APP" "$APP/AppRun" "$APP/usr/bin/zoneblade" "$APP/usr/bin/sing-box" 2>&1 || true
+} > "$EVID/install-layout.txt"
+cat "$EVID/install-layout.txt"
+"$LAUNCHER" version > "$EVID/version.txt" 2>&1 || true
 cat "$EVID/version.txt"
+if [ -n "${TOMATO_CI_EXPECTED_VERSION:-}" ]; then
+  installed_version_file="$(tr -d '[:space:]' < "$APP/usr/share/tomato/VERSION" 2>/dev/null || true)"
+  check_eq "installed VERSION file matches release" "$TOMATO_CI_EXPECTED_VERSION" "$installed_version_file"
+  check_contains "installed launcher reports release version" "$(cat "$EVID/version.txt")" "Tomato VPN $TOMATO_CI_EXPECTED_VERSION"
+fi
 "$APP/usr/bin/sing-box" version > "$EVID/sing-box-version.txt" 2>&1 || true
 cat "$EVID/sing-box-version.txt"
 
@@ -260,7 +278,7 @@ run_mode() {
   cp "$DATA_DIR/settings.ini" "$eid-settings.ini"
   cp "$DATA_DIR/session.json" "$eid-session.json"
 
-  "$APP/AppRun" > "$LOGS/$MODE-app.log" 2>&1 &
+  "$LAUNCHER" > "$LOGS/$MODE-app.log" 2>&1 &
   APP_PID=$!
   app_pid=$APP_PID
 
@@ -608,6 +626,7 @@ run_mode tunnel tun tun false 17992
 
 {
   echo "Platform: linux"
+  echo "Launcher: $LAUNCHER"
   echo "App: $APP"
   echo "Version: $(cat "$EVID/version.txt" 2>/dev/null | tr -d '\n')"
   echo "Modes tested: $TOTAL_MODES"
