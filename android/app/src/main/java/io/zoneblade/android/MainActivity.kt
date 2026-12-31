@@ -317,7 +317,7 @@ class MainActivity : Activity() {
         brandTitle.layoutDirection = View.LAYOUT_DIRECTION_LTR
         header.addView(
             brandTitle,
-            LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(12) },
+            LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(20) },
         )
         root.addView(header, LinearLayout.LayoutParams(-1, -2))
 
@@ -437,17 +437,6 @@ class MainActivity : Activity() {
             if (store.perAppMode != PER_APP_OFF) {
                 store.perAppMode = PER_APP_OFF; reloadVpnIfRunning()
             } else render()
-        }
-        modeChip("split", t("mode_selected_apps"), 1.3f) {
-            showPerAppPickerDialog(cachedApps ?: emptyList(), store.perAppPackages) { updated ->
-                if (updated.isNotEmpty()) {
-                    store.proxyServerMode = false
-                    store.perAppPackages = updated
-                    store.perAppMode = PER_APP_ONLY
-                    reloadVpnIfRunning()
-                }
-                render()
-            }
         }
         modeChip("tunnel", t("mode_proxy"), 0.85f) { showProxyServerDialog() }
         modeChipViews = chips
@@ -1382,7 +1371,9 @@ class MainActivity : Activity() {
     /** LTR text field in an INNER radius-12 box with an end-side icon. */
     private fun boxedInput(hint: String, iconName: String, initial: String): Pair<FrameLayout, EditText> {
         val wrap = FrameLayout(this)
-        wrap.layoutDirection = Loc.direction()
+        // LTR field: icon stays on the physical right, text on the left,
+        // so RTL locales never overlap text and icon.
+        wrap.layoutDirection = View.LAYOUT_DIRECTION_LTR
         wrap.background = rounded(INNER, 12, BORDER)
         val field = EditText(this)
         field.hint = hint
@@ -1399,7 +1390,7 @@ class MainActivity : Activity() {
         field.layoutDirection = View.LAYOUT_DIRECTION_LTR
         field.textDirection = View.TEXT_DIRECTION_LTR
         field.gravity = Gravity.START or Gravity.CENTER_VERTICAL
-        field.setPadding(dp(16), 0, dp(58), 0)
+        field.setPadding(dp(18), 0, dp(64), 0)
         wrap.addView(field, FrameLayout.LayoutParams(-1, -1))
         wrap.addView(
             icon(iconName, 22, MUTED),
@@ -1649,7 +1640,7 @@ class MainActivity : Activity() {
         val (subtitleIconName, subtitle) = when {
             problem -> "refresh" to t("hint_tap_retry")
             vpnRunning && VpnState.unverifiablePerAppOnly ->
-                "split" to t("caption_selected_apps", store.perAppPackages.size)
+                "tunnel" to t("caption_proxy")
             vpnRunning -> "globe" to t("connected_ip_line", VpnState.exitIp, exitCountryName)
             vpnConnecting -> "power" to t("hint_tap_cancel")
             busyText.isNotEmpty() -> "clock" to busyText
@@ -1661,11 +1652,10 @@ class MainActivity : Activity() {
 
         // Segmented mode with sliding indicator + caption.
         val upstreamConfigured = VpnFeatures.parseUpstream(store.upstreamProxy).configured
-        val activeMode = when {
-            store.proxyServerMode -> 2
-            store.perAppMode != PER_APP_OFF -> 1
-            else -> 0
-        }
+        // Per-app is temporarily hidden until it is fixed; force it off so
+        // a previously saved selection cannot keep routing only some apps.
+        if (store.perAppMode != PER_APP_OFF) store.perAppMode = PER_APP_OFF
+        val activeMode = if (store.proxyServerMode) 1 else 0
         modeChipViews.forEachIndexed { index, (chip, chipIcon, chipLabel) ->
             val active = index == activeMode
             chip.background = null
@@ -1700,8 +1690,7 @@ class MainActivity : Activity() {
         }
         captionRow.visibility = View.VISIBLE
         val (captionIconName, caption) = when (activeMode) {
-            1 -> "split" to t("caption_selected_apps", store.perAppPackages.size)
-            2 -> "tunnel" to t("caption_proxy")
+            1 -> "tunnel" to t("caption_proxy")
             else -> "shield_check" to t("caption_all_apps")
         }
         setIcon(captionIcon, captionIconName, MUTED)
@@ -1729,19 +1718,7 @@ class MainActivity : Activity() {
                 t("direct_rules_invalid", bypassRules.count, bypassRules.invalid.size)
             else -> t("direct_rules", bypassRules.count)
         }
-        val perAppCount = store.perAppPackages.size
-        val perAppSummary = when {
-            store.perAppMode == PER_APP_ONLY && perAppCount > 0 ->
-                t("per_app_only_short", perAppCount)
-            store.perAppMode == PER_APP_EXCLUDE && perAppCount > 0 ->
-                t("per_app_exclude_short", perAppCount)
-            else -> ""
-        }
-        val splitSummary = when {
-            perAppSummary.isEmpty() -> bypassSummary
-            bypassRules.count == 0 -> perAppSummary
-            else -> "$bypassSummary · $perAppSummary"
-        }
+        val splitSummary = bypassSummary
         val upstreamInvalid = VpnFeatures.parseUpstream(store.upstreamProxy).let { it.configured && !it.valid }
         val featuresSignature = listOf(upstreamSummary, store.dnsProvider, store.blockQuic, store.blockIpv6, splitSummary, store.autoConnect).joinToString("|")
         if (featuresSignature == lastFeaturesSignature && featuresList.childCount > 0) {
@@ -3142,7 +3119,7 @@ class MainActivity : Activity() {
             fun buildModeCard() {
                 modeCard.removeAllViews()
                 val upstreamConfigured = VpnFeatures.parseUpstream(store.upstreamProxy).configured
-                val onlySelected = store.perAppMode == PER_APP_ONLY
+                val onlySelected = false // per-app hidden temporarily
                 addCardRow(
                     modeCard,
                     cardRow(
@@ -3152,27 +3129,6 @@ class MainActivity : Activity() {
                         store.perAppMode = PER_APP_OFF
                         reloadVpnIfRunning()
                         buildModeCard()
-                    },
-                )
-                val selectedSub = when (store.perAppPackages.size) {
-                    0 -> t("per_app_none_selected")
-                    1 -> t("per_app_selected_one")
-                    else -> t("per_app_selected_count", store.perAppPackages.size)
-                }
-                addCardRow(
-                    modeCard,
-                    cardRow(
-                        "fork", t("route_selected"), selectedSub,
-                        trailing = radioView(onlySelected),
-                    ) {
-                        showPerAppPickerDialog(cachedApps ?: emptyList(), store.perAppPackages) { updated ->
-                            if (updated.isNotEmpty()) {
-                                store.perAppPackages = updated
-                                store.perAppMode = PER_APP_ONLY
-                                reloadVpnIfRunning()
-                            }
-                            buildModeCard()
-                        }
                     },
                 )
                 addCardRow(
