@@ -84,6 +84,14 @@ check_update() {
   fi
 }
 
+update_tmp=""
+cleanup_update_tmp() {
+  if [ -n "$update_tmp" ]; then
+    rm -rf -- "$update_tmp"
+    update_tmp=""
+  fi
+}
+
 run_update() {
   local check_only=0
   local -a pass=()
@@ -102,13 +110,12 @@ run_update() {
     echo "error: curl is required to update Tomato VPN." >&2
     return 1
   fi
-  local tmp
-  tmp="$(mktemp -d "${TMPDIR:-/tmp}/tomato-update.XXXXXX")"
-  trap 'rm -rf "$tmp"' EXIT
+  update_tmp="$(mktemp -d "${TMPDIR:-/tmp}/tomato-update.XXXXXX")"
+  trap cleanup_update_tmp EXIT
   local script=""
   for branch in master main; do
-    if curl -fsSL "https://raw.githubusercontent.com/$REPO/$branch/installer.sh" -o "$tmp/installer.sh" 2>/dev/null; then
-      script="$tmp/installer.sh"
+    if curl -fsSL "https://raw.githubusercontent.com/$REPO/$branch/installer.sh" -o "$update_tmp/installer.sh" 2>/dev/null; then
+      script="$update_tmp/installer.sh"
       break
     fi
   done
