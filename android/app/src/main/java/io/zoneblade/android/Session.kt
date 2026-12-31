@@ -35,6 +35,7 @@ data class Session(
     fun isValid(): Boolean =
         deviceId.isNotEmpty() && accessToken.isNotEmpty() && refreshToken.isNotEmpty()
 
+    /** Parsed for display only; never used for gateway/country selection. */
     fun isPremium(): Boolean = plan.equals("premium", ignoreCase = true)
 
     fun expiresAtMs(): Long {
@@ -238,6 +239,21 @@ class SessionStore(context: Context) {
             prefs.edit().putString("language", if (value == "en") "en" else "fa").apply()
         }
 
+    /** Automatic WARP middle layer when a gateway cannot be reached directly. */
+    var warpFallback: Boolean
+        get() = prefs.getBoolean("warpFallback", true)
+        set(value) { prefs.edit().putBoolean("warpFallback", value).apply() }
+
+    /** Cached WARP registration JSON (see WarpBootstrap), empty when none. */
+    var warpRegistration: String
+        get() = prefs.getString("warpRegistration", "") ?: ""
+        set(value) { prefs.edit().putString("warpRegistration", value).apply() }
+
+    /** Index into WarpBootstrap.ENDPOINTS, advanced when an endpoint fails. */
+    var warpEndpointIndex: Int
+        get() = prefs.getInt("warpEndpointIndex", 0)
+        set(value) { prefs.edit().putInt("warpEndpointIndex", value).apply() }
+
     var guideSeen: Boolean
         get() = prefs.getBoolean("guideSeen", false)
         set(value) {
@@ -405,9 +421,14 @@ object ApiClient {
             if (status !in 200..299) {
                 val message = obj.optString("detail")
                     .ifEmpty { obj.optString("title") }
+                    .ifEmpty { obj.optString("error") }
+                    .ifEmpty { obj.optString("message") }
                     .ifEmpty { "HTTP $status" }
+                // Status + path only: never log tokens or bodies.
+                Log.w(TAG, "api $method $path -> $status: $message")
                 throw ApiException(status, message)
             }
+            Log.i(TAG, "api $method $path -> $status")
             return obj
         } finally {
             conn.disconnect()
@@ -462,8 +483,15 @@ private fun hasLeadingZeroBits(digest: ByteArray, bits: Int): Boolean {
 fun solvePuzzleToken(challenge: String, bits: Int): String {
     val digest = MessageDigest.getInstance("SHA-256")
     val prefix = (challenge + ":").toByteArray(Charsets.UTF_8)
+    // Bounded: a high-bits puzzle must fall through to the human check
+    // (429 path) instead of spinning forever on "solving".
+    val deadlineMs = System.currentTimeMillis() + 25_000L
     var n = 0L
     while (true) {
+        if (n % 8192L == 0L && n > 0 && System.currentTimeMillis() > deadlineMs) {
+            Log.w(TAG, "puzzle solve timed out bits=$bits tries=$n, needs human check")
+            throw ApiException(429, Loc.t("err_human_needed"))
+        }
         val nonce = java.lang.Long.toString(n, 36)
         digest.reset()
         digest.update(prefix)
@@ -580,6 +608,7 @@ object SessionKeeper {
                 finish(stored, null)
             } catch (e: ApiException) {
                 if (e.status == 403 || e.status == 429) {
+                    Log.w(TAG, "puzzle registration blocked (${e.status}), opening human check")
                     main.post { callback.onNeedsHumanCheck(e.message ?: "") }
                 } else {
                     finish(null, Loc.serverMessage(e.message, "err_registration_failed"))
@@ -610,7 +639,15 @@ object SessionKeeper {
                 SessionStore(appContext).session = stored
                 main.post { callback.onFinished(stored, null) }
             } catch (e: ApiException) {
-                main.post { callback.onFinished(null, Loc.serverMessage(e.message, "err_registration_failed")) }
+                if (e.status == 403 || e.status == 429) {
+                    // Turnstile tokens are single-use and short-lived: a
+                    // rejected/expired token needs a fresh human check,
+                    // not a dead-end error. User can cancel the activity.
+                    Log.w(TAG, "human token rejected (${e.status}), reopening human check")
+                    main.post { callback.onNeedsHumanCheck(e.message ?: "") }
+                } else {
+                    main.post { callback.onFinished(null, Loc.serverMessage(e.message, "err_registration_failed")) }
+                }
             } catch (t: Throwable) {
                 main.post { callback.onFinished(null, t.message ?: Loc.t("err_registration_failed")) }
             }

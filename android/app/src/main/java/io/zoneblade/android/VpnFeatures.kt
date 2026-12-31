@@ -43,6 +43,10 @@ object VpnFeatures {
         DnsProvider("adguard", "AdGuard", "94.140.14.14", "dns.adguard-dns.com"),
     )
 
+    /** Always the free gateway; there is no premium server selection. */
+    fun freeGatewayHost(country: String): String =
+        country.trim().lowercase(Locale.ROOT) + ".free.zoneblade.com"
+
     fun dnsProvider(key: String): DnsProvider =
         dnsProviders.firstOrNull { it.key == key.trim().lowercase(Locale.ROOT) } ?: dnsProviders[0]
 
