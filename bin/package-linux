@@ -172,6 +172,47 @@ install -Dm755 "$root/packaging/linux/tomato" "$appdir/usr/share/tomato/tomato"
 install -Dm755 "$root/installer.sh" "$appdir/usr/share/tomato/installer.sh"
 printf '%s\n' "$version" > "$appdir/usr/share/tomato/VERSION"
 
+# NSS loads its PKCS#11 runtime modules (libsoftokn3, libfreeblpriv3,
+# libnssckbi) with dlopen(), so linuxdeploy only notices the direct DT_NEEDED
+# libraries (libnss3, libnssutil3, ...). Stage the runtime modules from the
+# same host NSS installation before linuxdeploy runs; otherwise a host with a
+# newer system NSS loads its libsoftokn3.so against our older bundled
+# libnssutil3.so and Qt WebEngine aborts with a symbol-version mismatch.
+find_system_library() {
+  local soname="$1" candidate dir
+  if command -v ldconfig >/dev/null 2>&1; then
+    candidate="$(ldconfig -p 2>/dev/null | awk -v lib="$soname" '$1 == lib { print $NF; exit }')"
+    if [ -n "$candidate" ] && [ -e "$candidate" ]; then
+      readlink -f "$candidate"
+      return 0
+    fi
+  fi
+  for dir in \
+    /usr/lib/x86_64-linux-gnu/nss \
+    /usr/lib/x86_64-linux-gnu \
+    /usr/lib64/nss \
+    /usr/lib64 \
+    /usr/lib/nss \
+    /usr/lib; do
+    if [ -e "$dir/$soname" ]; then
+      readlink -f "$dir/$soname"
+      return 0
+    fi
+  done
+  return 1
+}
+for nss_lib in libsoftokn3.so libfreebl3.so libfreeblpriv3.so libnssckbi.so; do
+  nss_src="$(find_system_library "$nss_lib")" || {
+    echo "error: $nss_lib was not found on the build host; install NSS." >&2
+    exit 1
+  }
+  install -Dm755 "$nss_src" "$appdir/usr/lib/$nss_lib"
+  nss_chk="${nss_src%.so}.chk"
+  if [ -f "$nss_chk" ]; then
+    install -Dm644 "$nss_chk" "$appdir/usr/lib/${nss_lib%.so}.chk"
+  fi
+done
+
 run_linuxdeploy() {
   env \
     APPIMAGE_EXTRACT_AND_RUN=1 \
@@ -238,6 +279,32 @@ for file in "${webengine_files[@]}"; do
 done
 if [ "$missing_webengine" != 0 ]; then
   echo "error: refusing to package a Linux build without the bundled human-check WebView." >&2
+  exit 1
+fi
+# The human check also needs NSS's runtime-loaded PKCS#11 modules alongside
+# libnss3/libnssutil3, all from the same NSS release.
+nss_files=(
+  usr/lib/libnss3.so
+  usr/lib/libnssutil3.so
+  usr/lib/libsmime3.so
+  usr/lib/libnspr4.so
+  usr/lib/libplc4.so
+  usr/lib/libplds4.so
+  usr/lib/libsoftokn3.so
+  usr/lib/libfreebl3.so
+  usr/lib/libfreeblpriv3.so
+  usr/lib/libnssckbi.so
+  usr/lib/libsqlite3.so.0
+)
+missing_nss=0
+for file in "${nss_files[@]}"; do
+  if [ ! -e "$appdir/$file" ]; then
+    echo "error: NSS bundle is missing $file" >&2
+    missing_nss=1
+  fi
+done
+if [ "$missing_nss" != 0 ]; then
+  echo "error: refusing to package a Linux build with an incomplete NSS runtime." >&2
   exit 1
 fi
 

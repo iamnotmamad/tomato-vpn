@@ -127,6 +127,25 @@ jobs:
               exit 1
             }
           done
+          # NSS dlopens its PKCS#11 modules at runtime; every part of the stack
+          # must come from the same bundled NSS release.
+          for entry in \
+            usr/lib/libnss3.so \
+            usr/lib/libnssutil3.so \
+            usr/lib/libsmime3.so \
+            usr/lib/libnspr4.so \
+            usr/lib/libplc4.so \
+            usr/lib/libplds4.so \
+            usr/lib/libsoftokn3.so \
+            usr/lib/libfreebl3.so \
+            usr/lib/libfreeblpriv3.so \
+            usr/lib/libnssckbi.so \
+            usr/lib/libsqlite3.so.0; do
+            grep -q "/$entry$" "$RUNNER_TEMP/tarball.list" || {
+              echo "error: Linux NSS bundle is missing $entry" >&2
+              exit 1
+            }
+          done
           readelf -d build/linux-release/zoneblade | grep -q 'libQt6WebEngineQuick.so.6'
 
           smoke="$RUNNER_TEMP/zoneblade-smoke"
@@ -150,6 +169,73 @@ jobs:
           }
           run_app "$appdir/AppRun"
           run_app "$appimage"
+
+          # Expired-session -> human-check smoke test. This renders the
+          # bundled Qt WebEngine page, which initializes NSS and catches a
+          # partial NSS bundle before the release is published.
+          python3 -c '
+          from http.server import BaseHTTPRequestHandler, HTTPServer
+          class H(BaseHTTPRequestHandler):
+              def log_message(self, *args):
+                  pass
+              def _reply(self):
+                  body = b"{}"
+                  self.send_response(401)
+                  self.send_header("Content-Type", "application/json")
+                  self.send_header("Content-Length", str(len(body)))
+                  self.end_headers()
+                  self.wfile.write(body)
+              def do_GET(self):
+                  self._reply()
+              def do_POST(self):
+                  n = int(self.headers.get("Content-Length", "0") or 0)
+                  if n:
+                      self.rfile.read(n)
+                  self._reply()
+          HTTPServer(("127.0.0.1", 18080), H).serve_forever()
+          ' >/dev/null 2>&1 &
+          mock_pid=$!
+          trap 'kill "$mock_pid" 2>/dev/null || true' EXIT
+          for _ in $(seq 1 50); do
+            if curl -s -o /dev/null http://127.0.0.1:18080/; then break; fi
+            sleep 0.1
+          done
+          check_human_check() {
+            local package="$1" label="$2" human_dir human_png status=0
+            human_dir="$(mktemp -d "$RUNNER_TEMP/zoneblade-human.XXXXXX")"
+            mkdir -p "$human_dir/data/zoneblade" "$human_dir/config" "$human_dir/cache"
+            printf 'en' > "$human_dir/data/zoneblade/language.txt"
+            printf '[General]\nautoConnect=false\nmode=proxy\nuseSystemProxy=false\n' > "$human_dir/data/zoneblade/settings.ini"
+            printf '%s\n' '{"accessToken":"expired","accessTokenExpiresAt":"2020-01-01T00:00:00.000Z","account":null,"deviceId":"expired-device","label":"Tomato VPN Desktop","plan":"free","refreshToken":"expired-refresh"}' > "$human_dir/data/zoneblade/session.json"
+            chmod 600 "$human_dir/data/zoneblade/session.json"
+            human_png="$human_dir/human.png"
+            timeout 45 env APPIMAGE_EXTRACT_AND_RUN=1 QT_QPA_PLATFORM=offscreen \
+              QTWEBENGINE_DISABLE_SANDBOX=1 TOMATO_DISABLE_UPDATE_CHECK=1 \
+              TOMATO_AUTOMATION=1 ZONEBLADE_API_BASE=http://127.0.0.1:18080 \
+              XDG_DATA_HOME="$human_dir/data" XDG_CONFIG_HOME="$human_dir/config" \
+              XDG_CACHE_HOME="$human_dir/cache" \
+              TOMATO_CONTROL_SOCKET="$human_dir/app.sock" \
+              OMARCHY_LOOK_SCREENSHOT="$human_png" \
+              OMARCHY_LOOK_KEYS='Ctrl+Shift+H' OMARCHY_LOOK_DELAY_MS=3500 \
+              "$package" >"$human_dir/app.log" 2>&1 || status=$?
+            if [ "$status" -ne 0 ]; then
+              cat "$human_dir/app.log" >&2
+              echo "error: $label human check exited with status $status" >&2
+              return 1
+            fi
+            if [ ! -s "$human_png" ]; then
+              cat "$human_dir/app.log" >&2
+              echo "error: $label human check did not render" >&2
+              return 1
+            fi
+            if grep -qE 'NSSUTIL_|FATAL:nss_util|symbol lookup error' "$human_dir/app.log"; then
+              cat "$human_dir/app.log" >&2
+              echo "error: $label human check hit an NSS error" >&2
+              return 1
+            fi
+          }
+          check_human_check "$appdir/AppRun" "tarball"
+          check_human_check "$appimage" "AppImage"
 
       - uses: actions/upload-artifact@v4
         with:
