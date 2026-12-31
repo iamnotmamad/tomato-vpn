@@ -17,6 +17,13 @@ namespace SystemProxy {
 
 namespace {
 
+QString normalizedInbound(const QString &inbound) {
+    const QString kind = inbound.trimmed().toLower();
+    if (kind == "http" || kind == "socks5" || kind == "mixed")
+        return kind;
+    return QStringLiteral("mixed");
+}
+
 #if defined(Q_OS_LINUX)
 bool runCommand(const QString &program, const QStringList &arguments, QString *error, int timeoutMs = 3000) {
     QProcess process;
@@ -64,13 +71,6 @@ QStringList proxyVariables() {
 // for apps started on demand. Only the schemes supported by the selected local
 // inbound are pointed at it; unsupported schemes are cleared so they never point
 // at a port that is not listening.
-QString normalizedInbound(const QString &inbound) {
-    const QString kind = inbound.trimmed().toLower();
-    if (kind == "http" || kind == "socks5" || kind == "mixed")
-        return kind;
-    return QStringLiteral("mixed");
-}
-
 QStringList proxyAssignments(const QString &host, int port, const QString &inbound) {
     const QString kind = normalizedInbound(inbound);
     const QString httpUrl = proxyUrl(host, port);
