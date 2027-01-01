@@ -760,14 +760,7 @@ private slots:
         const QJsonObject config =
             zb::buildSingBoxConfig("proxy", session, "GB", 17890, "mixed", 19090, "api-secret");
         const QJsonArray inbounds = config.value("inbounds").toArray();
-        // TUN captures system traffic and hands it to Tomato's own local
-        // proxy server, like Arman VPN and the V2Ray clients.
-        QCOMPARE(inbounds.size(), 2);
-        const QJsonObject localProxyInbound = inbounds.at(1).toObject();
-        QCOMPARE(localProxyInbound.value("type").toString(), QString("mixed"));
-        QCOMPARE(localProxyInbound.value("tag").toString(), QString("mixed-in"));
-        QCOMPARE(localProxyInbound.value("listen").toString(), QString("127.0.0.1"));
-        QCOMPARE(localProxyInbound.value("listen_port").toInt(), 17890);
+        QCOMPARE(inbounds.size(), 1);
         const QJsonObject mixedInbound = inbounds.at(0).toObject();
         QCOMPARE(mixedInbound.value("type").toString(), QString("mixed"));
         QCOMPARE(mixedInbound.value("tag").toString(), QString("mixed-in"));
@@ -824,7 +817,14 @@ private slots:
         session.refreshToken = "rt";
         const QJsonObject config = zb::buildSingBoxConfig("tun", session, "DE", 17890, "mixed", 19092, "secret");
         const QJsonArray inbounds = config.value("inbounds").toArray();
-        QCOMPARE(inbounds.size(), 1);
+        // TUN captures system traffic and hands it to Tomato's own local
+        // proxy server, like Arman VPN and the V2Ray clients.
+        QCOMPARE(inbounds.size(), 2);
+        const QJsonObject localProxyInbound = inbounds.at(1).toObject();
+        QCOMPARE(localProxyInbound.value("type").toString(), QString("mixed"));
+        QCOMPARE(localProxyInbound.value("tag").toString(), QString("mixed-in"));
+        QCOMPARE(localProxyInbound.value("listen").toString(), QString("127.0.0.1"));
+        QCOMPARE(localProxyInbound.value("listen_port").toInt(), 17890);
         const QJsonObject inbound = inbounds.at(0).toObject();
         QCOMPARE(inbound.value("type").toString(), QString("tun"));
         QVERIFY(inbound.value("auto_route").toBool());
