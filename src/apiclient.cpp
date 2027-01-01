@@ -3,7 +3,9 @@
 #include <QJsonDocument>
 #include <QNetworkProxy>
 #include <QNetworkReply>
+#include <QDebug>
 #include <QNetworkRequest>
+#include <QTimer>
 #include <QUrl>
 
 #include "zb.h"
@@ -39,9 +41,37 @@ QNetworkReply *ApiClient::send(const QByteArray &verb, const QString &path, cons
     return dispatch(verb, path, body, bearer, operation, m_useUpstream);
 }
 
+namespace {
+// Captcha route chain for unstable networks, evidence order. WARP/MASQUE
+// failed on Taha's network and the bootstrap relay is not deployed, so
+// neither is claimed as an active route here.
+QString captchaRouteName(int route, bool viaUpstream, bool upstreamConfigured = false) {
+    switch (route) {
+    case 0: return viaUpstream ? QStringLiteral("پروکسی بالادستی کاربر") : QStringLiteral("مستقیم");
+    case 1: return upstreamConfigured ? QStringLiteral("مستقیم") : QStringLiteral("مستقیم با اتصال تازه");
+    case 2: return QStringLiteral("SNI حروف‌قاطی");
+    default: return QStringLiteral("مستقیم با اتصال تازه");
+    }
+}
+bool isCaptchaOperation(const QString &operation) {
+    return operation == "puzzle" || operation == "register";
+}
+} // namespace
+
 QNetworkReply *ApiClient::dispatch(const QByteArray &verb, const QString &path, const QJsonObject &body,
-                                   const QString &bearer, const QString &operation, bool viaUpstream) {
-    QNetworkRequest request(QUrl(m_baseUrl + path));
+                                   const QString &bearer, const QString &operation, bool viaUpstream,
+                                   int captchaRoute) {
+    QString baseUrl = m_baseUrl;
+    if (isCaptchaOperation(operation) && captchaRoute == 2) {
+        baseUrl.replace(QStringLiteral("api.zoneblade.com"), QStringLiteral("Api.ZoneBlade.Com"));
+    }
+    if (isCaptchaOperation(operation)) {
+        qInfo().noquote() << QStringLiteral("در حال استفاده از راه %1 برای وصل شدن به سرویس کپچا")
+                                 .arg(captchaRouteName(captchaRoute, viaUpstream, m_useUpstream));
+    }
+    QNetworkRequest request(QUrl(baseUrl + path));
+    if (isCaptchaOperation(operation) && captchaRoute >= 1)
+        request.setRawHeader("Connection", "close");
     request.setRawHeader("Accept", "application/json");
     request.setRawHeader("User-Agent", QByteArrayLiteral("TomatoVPN-Desktop/") + ZONEBLADE_VERSION);
     if (!bearer.isEmpty())
@@ -64,10 +94,42 @@ QNetworkReply *ApiClient::dispatch(const QByteArray &verb, const QString &path, 
         reply = manager->sendCustomRequest(request, verb, payload);
     reply->setProperty("operation", operation);
     connect(reply, &QNetworkReply::finished, this,
-            [this, reply, viaUpstream, verb, path, body, bearer, operation] {
+            [this, reply, viaUpstream, verb, path, body, bearer, operation, captchaRoute] {
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         const bool replyFailed = reply->error() != QNetworkReply::NoError;
-        if (viaUpstream && replyFailed && status == 0) {
+        const bool captcha = isCaptchaOperation(operation);
+        if (captcha && !replyFailed && status >= 200 && status < 300) {
+            qInfo().noquote() << QStringLiteral("نتیجه راه %1 برای سرویس کپچا: موفق")
+                                     .arg(captchaRouteName(captchaRoute, viaUpstream, m_useUpstream));
+        }
+        // Walk the captcha route chain on network failure / 5xx. 403/429 is
+        // a rate limit: stop so the human check opens instead of hammering.
+        if (captcha && status != 403 && status != 429 && captchaRoute < 2 &&
+            (status == 0 || status >= 500) && replyFailed) {
+            qInfo().noquote()
+                << QStringLiteral("نتیجه راه %1 برای سرویس کپچا: %2")
+                       .arg(captchaRouteName(captchaRoute, viaUpstream, m_useUpstream),
+                            status == 0 ? QStringLiteral("خطای شبکه/تایم‌اوت")
+                                        : QStringLiteral("خطای HTTP %1").arg(status));
+            (viaUpstream ? m_upstreamManager : m_manager).clearConnectionCache();
+            reply->deleteLater();
+            const int nextRoute = captchaRoute + 1;
+            const bool nextUpstream = nextRoute == 1 && viaUpstream ? false : viaUpstream;
+            QTimer::singleShot(1000 * nextRoute, this,
+                               [this, verb, path, body, bearer, operation, nextUpstream, nextRoute] {
+                                   dispatch(verb, path, body, bearer, operation, nextUpstream,
+                                            nextRoute);
+                               });
+            return;
+        }
+        if (captcha && replyFailed) {
+            qInfo().noquote()
+                << QStringLiteral("نتیجه راه %1 برای سرویس کپچا: %2")
+                       .arg(captchaRouteName(captchaRoute, viaUpstream, m_useUpstream),
+                            status > 0 ? QStringLiteral("خطای HTTP %1").arg(status)
+                                       : QStringLiteral("خطای شبکه/تایم‌اوت"));
+        }
+        if (!captcha && viaUpstream && replyFailed && status == 0) {
             const QNetworkReply::NetworkError error = reply->error();
             const bool retryDirect =
                 error == QNetworkReply::ConnectionRefusedError ||
