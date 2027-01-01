@@ -401,6 +401,16 @@ jobs:
           test -x "$apksigner"
           "$apksigner" verify --verbose "$apk_arm"
           "$apksigner" verify --verbose "$apk_x86"
+          expected_cert_sha256="35b753130967f91c182446e02cb0a3b413c90b37e10e1bf2889675c6986aa73c"
+          for apk in "$apk_arm" "$apk_x86"; do
+            digest="$("$apksigner" verify --print-certs "$apk" | sed -n 's/.*certificate SHA-256 digest: //p' | head -n1)"
+            if [ "$digest" != "$expected_cert_sha256" ]; then
+              echo "error: $apk signing certificate changed: $digest" >&2
+              echo "error: expected $expected_cert_sha256; updates would not install over previous releases" >&2
+              exit 1
+            fi
+            echo "signing certificate OK for $apk"
+          done
           python3 - "$apk_arm" "lib/arm64-v8a/libbox.so" <<'PY'
           import sys, zipfile
           with zipfile.ZipFile(sys.argv[1]) as zf:
