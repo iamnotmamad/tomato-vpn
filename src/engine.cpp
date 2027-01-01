@@ -350,14 +350,34 @@ bool Engine::start(const QString &binary, const QString &configPath, int apiPort
         // exit code. Without the wait it exits with code 0 as soon as UAC is
         // granted, which the engine would otherwise mistake for sing-box
         // exiting before it became ready.
+        // Graceful stop: Engine::stop() writes a stop file next to the pid
+        // file; this helper then sends Ctrl+C to sing-box's console so it
+        // removes its TUN routes, DNS and firewall rules itself. Force
+        // killing it (the old taskkill /F) left those behind and broke the
+        // next TUN connection and the machine's networking after disconnect.
+        QFile::remove(pidFile + QStringLiteral(".stop"));
         const QString script =
             QStringLiteral("$ErrorActionPreference = 'Stop'; "
+                           "Add-Type -Namespace Tomato -Name ConsoleCtrl -MemberDefinition "
+                           "'[DllImport(\"kernel32.dll\")] public static extern bool AttachConsole(uint dwProcessId); "
+                           "[DllImport(\"kernel32.dll\")] public static extern bool FreeConsole(); "
+                           "[DllImport(\"kernel32.dll\")] public static extern bool GenerateConsoleCtrlEvent(uint dwCtrlEvent, uint dwProcessGroupId); "
+                           "[DllImport(\"kernel32.dll\")] public static extern bool SetConsoleCtrlHandler(System.IntPtr handler, bool add);'; "
                            "$arguments = 'run -c \"' + %1 + '\"'; "
                            "$process = Start-Process -FilePath %2 -ArgumentList $arguments "
                            "-WorkingDirectory (Split-Path -Parent %2) -Verb RunAs "
                            "-WindowStyle Hidden -PassThru; "
                            "$process.Id | Out-File -Encoding ascii %3; "
-                           "while (-not $process.HasExited) { Start-Sleep -Milliseconds 200 }; "
+                           "$stopFile = %3 + '.stop'; "
+                           "while (-not $process.HasExited) { "
+                           "if (Test-Path $stopFile) { "
+                           "Remove-Item $stopFile -Force -ErrorAction SilentlyContinue; "
+                           "[void][Tomato.ConsoleCtrl]::SetConsoleCtrlHandler([System.IntPtr]::Zero, $true); "
+                           "[void][Tomato.ConsoleCtrl]::FreeConsole(); "
+                           "if ([Tomato.ConsoleCtrl]::AttachConsole([uint32]$process.Id)) { "
+                           "[void][Tomato.ConsoleCtrl]::GenerateConsoleCtrlEvent(0, 0); "
+                           "[void][Tomato.ConsoleCtrl]::FreeConsole() } }; "
+                           "Start-Sleep -Milliseconds 200 }; "
                            "exit $process.ExitCode")
                 .arg(powerShellQuote(configPath), powerShellQuote(binary), powerShellQuote(pidFile));
         m_process->start("powershell", {"-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script});
@@ -454,9 +474,19 @@ void Engine::stop() {
         }();
         if (!pid.isEmpty() && pid.toLongLong() > 1) {
 #if defined(Q_OS_WIN)
+            // Ask the elevated helper to Ctrl+C sing-box (see start()); it
+            // cleans up its own routes/DNS/firewall rules and exits. Only if
+            // it is still alive after a grace period do we fall back to an
+            // elevated force kill, which is the only path that prompts UAC.
+            QFile stopFile(m_pidFile + QStringLiteral(".stop"));
+            if (stopFile.open(QIODevice::WriteOnly | QIODevice::Truncate))
+                stopFile.write("stop\n");
+            stopFile.close();
             const QString script =
-                QStringLiteral("Start-Process taskkill -ArgumentList '/PID', %1, '/F' "
-                               "-Verb RunAs -WindowStyle Hidden -Wait")
+                QStringLiteral("Start-Sleep -Seconds 8; "
+                               "if (Get-Process -Id %1 -ErrorAction SilentlyContinue) { "
+                               "Start-Process taskkill -ArgumentList '/PID', %1, '/F' "
+                               "-Verb RunAs -WindowStyle Hidden -Wait }")
                     .arg(pid);
             if (!startDetachedHidden(QStringLiteral("powershell"),
                                      {"-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script})) {
