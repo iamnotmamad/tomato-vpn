@@ -8,7 +8,10 @@ import android.util.Base64
 import android.util.Log
 import org.json.JSONObject
 import java.net.HttpURLConnection
+import java.net.InetSocketAddress
+import java.net.Proxy
 import java.net.URL
+import javax.net.ssl.HttpsURLConnection
 import java.security.MessageDigest
 import java.time.Instant
 import java.time.OffsetDateTime
@@ -25,7 +28,7 @@ const val PROXY_SOCKS5 = "socks5"
 const val PROXY_MIXED = "mixed"
 const val PROXY_SERVER_PORT = 2080
 
-class ApiException(val status: Int, message: String) : Exception(message)
+class ApiException(val status: Int, message: String, val triedRoutes: List<String> = emptyList()) : Exception(message)
 
 data class Session(
     val deviceId: String,
@@ -272,25 +275,69 @@ class SessionStore(context: Context) {
         }
 }
 
+/**
+ * Ordered ways to reach the captcha/login service on an unstable network.
+ * Evidence order: direct worked on Taha's phone; WARP/MASQUE did not and the
+ * bootstrap relay is not deployed, so neither is claimed as an active route.
+ * Every attempt is logged in Persian exactly as Taha asked, with its result.
+ */
+object CaptchaRoutes {
+    val names = listOf(
+        "مستقیم",
+        "مستقیم با اتصال تازه",
+        "SNI حروف‌قاطی",
+        "DNS تازه (DoH)",
+        "پروکسی بالادستی کاربر",
+    )
+
+    fun logAttempt(route: String) =
+        Log.i(TAG, "در حال استفاده از راه $route برای وصل شدن به سرویس کپچا")
+
+    fun logResult(route: String, result: String) =
+        Log.i(TAG, "نتیجه راه $route برای سرویس کپچا: $result")
+}
+
 object ApiClient {
     private const val BASE = "https://api.zoneblade.com"
+    private const val MIXED_CASE_BASE = "https://Api.ZoneBlade.Com"
     private const val USER_AGENT = "TomatoVPN-Android/0.2.0"
 
-    private fun request(
+    /** Set by SessionKeeper from settings; empty means no upstream route. */
+    @Volatile var upstreamProxyRaw: String = ""
+
+    private fun open(url: String, proxy: Proxy? = null): HttpURLConnection =
+        (if (proxy == null) URL(url).openConnection() else URL(url).openConnection(proxy))
+            as HttpURLConnection
+
+    private fun requestOnce(
         method: String,
         path: String,
         body: JSONObject?,
         bearer: String?,
+        base: String = BASE,
+        proxy: Proxy? = null,
+        freshConnection: Boolean = false,
+        hostHeader: String? = null,
+        verifyHost: String? = null,
+        timeoutMs: Int = 8000,
     ): JSONObject {
-        val conn = URL(BASE + path).openConnection() as HttpURLConnection
+        val conn = open(base + path, proxy)
         try {
             conn.requestMethod = method
-            conn.connectTimeout = 15000
-            conn.readTimeout = 20000
+            conn.connectTimeout = timeoutMs
+            conn.readTimeout = timeoutMs + 4000
             conn.instanceFollowRedirects = false
             conn.useCaches = false
             conn.setRequestProperty("Accept", "application/json")
             conn.setRequestProperty("User-Agent", USER_AGENT)
+            if (freshConnection) conn.setRequestProperty("Connection", "close")
+            if (hostHeader != null) conn.setRequestProperty("Host", hostHeader)
+            if (verifyHost != null && conn is HttpsURLConnection) {
+                val fallback = HttpsURLConnection.getDefaultHostnameVerifier()
+                conn.hostnameVerifier = javax.net.ssl.HostnameVerifier { _, session ->
+                    fallback.verify(verifyHost, session)
+                }
+            }
             if (bearer != null) conn.setRequestProperty("Authorization", "Bearer $bearer")
             if (body != null || method == "POST" || method == "PUT") {
                 conn.doOutput = true
@@ -324,8 +371,118 @@ object ApiClient {
         }
     }
 
+    /** Resolve api.zoneblade.com through Cloudflare DoH JSON. Null on failure. */
+    private fun dohResolveApi(): String? = try {
+        val conn = open("https://cloudflare-dns.com/dns-query?name=api.zoneblade.com&type=A")
+        conn.connectTimeout = 6000
+        conn.readTimeout = 6000
+        conn.setRequestProperty("Accept", "application/dns-json")
+        val text = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        conn.disconnect()
+        val answers = JSONObject(text).optJSONArray("Answer")
+        var ip: String? = null
+        if (answers != null) {
+            for (i in 0 until answers.length()) {
+                val a = answers.optJSONObject(i) ?: continue
+                if (a.optInt("type") == 1) { ip = a.optString("data"); break }
+            }
+        }
+        ip?.takeIf { it.isNotEmpty() }
+    } catch (t: Throwable) {
+        Log.w(TAG, "captcha DoH resolve failed: ${t.javaClass.simpleName}")
+        null
+    }
+
+    private fun upstreamProxy(): Proxy? {
+        val parsed = VpnFeatures.parseUpstream(upstreamProxyRaw)
+        if (!parsed.configured || !parsed.valid) return null
+        val type = when (parsed.scheme) {
+            "socks5" -> Proxy.Type.SOCKS
+            "http" -> Proxy.Type.HTTP
+            else -> return null
+        }
+        return Proxy(type, InetSocketAddress(parsed.host, parsed.port))
+    }
+
+    /**
+     * Captcha-service requests (puzzle + register) walk the route chain.
+     * 403/429 is a rate limit, not a network failure: stop at once so the
+     * human check opens instead of hammering the service through more routes.
+     */
+    private fun captchaRequest(method: String, path: String, body: JSONObject?): JSONObject {
+        val tried = mutableListOf<String>()
+        var lastError: Throwable? = null
+        val routes: List<Pair<String, () -> JSONObject>> = listOf(
+            CaptchaRoutes.names[0] to { requestOnce(method, path, body, null) },
+            CaptchaRoutes.names[1] to {
+                Thread.sleep(1000)
+                requestOnce(method, path, body, null, freshConnection = true)
+            },
+            CaptchaRoutes.names[2] to {
+                Thread.sleep(2000)
+                requestOnce(method, path, body, null, base = MIXED_CASE_BASE)
+            },
+            CaptchaRoutes.names[3] to {
+                val ip = dohResolveApi()
+                    ?: throw ApiException(0, Loc.t("human_network_error"))
+                requestOnce(
+                    method, path, body, null,
+                    base = "https://$ip",
+                    hostHeader = "api.zoneblade.com",
+                    verifyHost = "api.zoneblade.com",
+                )
+            },
+            CaptchaRoutes.names[4] to {
+                val proxy = upstreamProxy()
+                    ?: throw ApiException(0, Loc.t("human_network_error"))
+                requestOnce(method, path, body, null, proxy = proxy, timeoutMs = 10000)
+            },
+        )
+        for ((route, attempt) in routes) {
+            if (route == CaptchaRoutes.names[4] && upstreamProxy() == null) {
+                CaptchaRoutes.logResult(route, "پروکسی بالادستی تنظیم نشده، رد شد")
+                continue
+            }
+            tried.add(route)
+            CaptchaRoutes.logAttempt(route)
+            try {
+                val result = attempt()
+                CaptchaRoutes.logResult(route, "موفق")
+                return result
+            } catch (e: ApiException) {
+                CaptchaRoutes.logResult(route, "خطای HTTP ${e.status}")
+                if (e.status == 403 || e.status == 429) {
+                    throw ApiException(e.status, e.message ?: "", tried.toList())
+                }
+                lastError = e
+            } catch (t: Throwable) {
+                val kind = when (t) {
+                    is java.net.SocketTimeoutException -> "تایم‌اوت"
+                    is javax.net.ssl.SSLException -> "خطای TLS"
+                    is java.net.UnknownHostException -> "خطای DNS"
+                    else -> t.javaClass.simpleName
+                }
+                CaptchaRoutes.logResult(route, kind)
+                lastError = t
+            }
+        }
+        val status = (lastError as? ApiException)?.status ?: 0
+        throw ApiException(
+            status,
+            Loc.t("human_unstable_network", tried.joinToString("، ")),
+            tried.toList(),
+        )
+    }
+
+    private fun request(
+        method: String,
+        path: String,
+        body: JSONObject?,
+        bearer: String?,
+    ): JSONObject = requestOnce(method, path, body, bearer, timeoutMs = 15000)
+
     fun fetchPuzzle(): Pair<String, Int> {
-        val obj = request("POST", "/api/v1/devices/puzzle", JSONObject(), null)
+        val obj = captchaRequest("POST", "/api/v1/devices/puzzle", JSONObject())
         val challenge = obj.optString("challenge")
         val bits = obj.optInt("bits", 0)
         if (challenge.isEmpty() || bits <= 0) {
@@ -335,11 +492,10 @@ object ApiClient {
     }
 
     fun registerDevice(label: String, humanToken: String): JSONObject =
-        request(
+        captchaRequest(
             "POST",
             "/api/v1/devices",
             JSONObject().put("label", label).put("humanToken", humanToken),
-            null,
         )
 
     fun refresh(refreshToken: String): JSONObject =
@@ -473,6 +629,7 @@ object SessionKeeper {
 
     fun registerWithPuzzle(context: Context, callback: RegisterCallback) {
         val appContext = context.applicationContext
+        ApiClient.upstreamProxyRaw = SessionStore(appContext).upstreamProxy
         exec.execute {
             fun progress(message: String) = main.post { callback.onProgress(message) }
             fun finish(session: Session?, error: String?) = main.post { callback.onFinished(session, error) }
@@ -510,6 +667,7 @@ object SessionKeeper {
 
     fun registerWithHumanToken(context: Context, token: String, callback: RegisterCallback) {
         val appContext = context.applicationContext
+        ApiClient.upstreamProxyRaw = SessionStore(appContext).upstreamProxy
         exec.execute {
             main.post { callback.onProgress(Loc.t("busy_registering")) }
             try {
