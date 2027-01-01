@@ -2593,6 +2593,32 @@ private slots:
         QCOMPARE(directApi.count("/api/v1/devices/puzzle"), 2);
     }
 
+    void captchaRoutesRetryNetworkFailureButStopOnRateLimit() {
+        // Unstable network: first route (dead upstream) fails, the next
+        // route (direct) succeeds; the chain must not give up early.
+        FakeApi directApi;
+        ApiClient client;
+        client.setBaseUrl(directApi.baseUrl());
+        client.setUpstreamProxy("socks5://127.0.0.1:1");
+        QSignalSpy puzzle(&client, &ApiClient::puzzleReceived);
+        QSignalSpy failed(&client, &ApiClient::failed);
+        client.fetchPuzzle();
+        QTRY_COMPARE_WITH_TIMEOUT(puzzle.count(), 1, 8000);
+        QCOMPARE(failed.count(), 0);
+        QCOMPARE(directApi.count("/api/v1/devices/puzzle"), 1);
+
+        // Rate limit is not a network failure: exactly one attempt, then the
+        // human check opens. Retrying through more routes would hammer it.
+        FakeApi limitedApi;
+        limitedApi.puzzleRateLimited = true;
+        ApiClient limited;
+        limited.setBaseUrl(limitedApi.baseUrl());
+        QSignalSpy limitedFailed(&limited, &ApiClient::failed);
+        limited.fetchPuzzle();
+        QTRY_COMPARE_WITH_TIMEOUT(limitedFailed.count(), 1, 8000);
+        QCOMPARE(limitedApi.count("/api/v1/devices/puzzle"), 1);
+    }
+
     void windowLoadsAndShowsTheApp() {
         QTemporaryDir dir;
         const QByteArray oldApi = qgetenv("ZONEBLADE_API_BASE");
