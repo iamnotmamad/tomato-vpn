@@ -3,6 +3,7 @@
 
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QDebug>
 #include <QMetaObject>
 
 #include <mutex>
@@ -133,19 +134,47 @@ const char *const kHumanCheckScript = R"JS(
                         }
                     }
 
-            var script = document.createElement("script");
-            script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
-            script.async = true;
-            script.onload = function() { render(); };
-            script.onerror = function() { fail("Could not load Cloudflare Turnstile."); };
-            var nonceEl = document.querySelector("script[nonce]");
-            if (nonceEl && nonceEl.nonce) script.nonce = nonceEl.nonce;
-            document.head.appendChild(script);
+            // Captcha script route chain for unstable networks. WARP/MASQUE
+            // are not claimed: both failed on the user's network.
+            var scriptRoutes = [
+                ["مستقیم", "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit"],
+                ["SNI حروف‌قاطی", "https://Challenges.Cloudflare.Com/turnstile/v0/api.js?render=explicit"],
+                ["اسکریپت کپچا با کش تازه", "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&fresh=" + Date.now()]
+            ];
+            var scriptRoute = 0;
+            function logRoute(message) {
+                try {
+                    if (typeof window.zbHumanLog === "function") window.zbHumanLog(message);
+                } catch (e) {}
+            }
+            function loadScript() {
+                var route = scriptRoutes[scriptRoute];
+                logRoute("در حال استفاده از راه " + route[0] + " برای وصل شدن به سرویس کپچا");
+                var script = document.createElement("script");
+                script.src = route[1];
+                script.async = true;
+                script.onload = function() {
+                    logRoute("نتیجه راه " + route[0] + " برای سرویس کپچا: اسکریپت بارگذاری شد");
+                    render();
+                };
+                script.onerror = function() {
+                    logRoute("نتیجه راه " + route[0] + " برای سرویس کپچا: خطای شبکه");
+                    scriptRoute += 1;
+                    if (scriptRoute < scriptRoutes.length)
+                        setTimeout(loadScript, 1000 * scriptRoute);
+                    else
+                        fail("Could not load Cloudflare Turnstile. Routes tried: مستقیم، SNI حروف‌قاطی، اسکریپت کپچا با کش تازه");
+                };
+                var nonceEl = document.querySelector("script[nonce]");
+                if (nonceEl && nonceEl.nonce) script.nonce = nonceEl.nonce;
+                document.head.appendChild(script);
+            }
+            loadScript();
 
             setTimeout(function() {
                 if (!window.turnstile && window.__zbHumanState !== "error")
                     fail("The human check did not load in time.");
-            }, 20000);
+            }, 45000);
         } catch (e) {
             fail(e && e.message ? e.message : e);
         }
@@ -227,6 +256,10 @@ void startNativeHumanCheck(QObject *context,
                 }
                 SetForegroundWindow(windowHandle);
             }
+            window.bind("zbHumanLog", [](std::string request) {
+                qInfo().noquote() << firstArgument(request);
+                return std::string();
+            });
             window.bind("zbHumanToken", [&token](std::string request) {
                 const QString value = firstArgument(request);
                 if (!value.isEmpty() && token.empty()) {
@@ -260,6 +293,7 @@ void startNativeHumanCheck(QObject *context,
                 return std::string();
             });
             window.init(kHumanCheckScript);
+            qInfo().noquote() << QStringLiteral("در حال استفاده از راه مستقیم برای وصل شدن به سرویس کپچا");
             window.navigate("https://zoneblade.com/human-check?theme=dark");
             window.run();
         } catch (const webview::exception &exception) {

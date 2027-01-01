@@ -40,7 +40,8 @@ private:
     QNetworkReply *send(const QByteArray &verb, const QString &path, const QJsonObject &body,
                         const QString &bearer, const QString &operation);
     QNetworkReply *dispatch(const QByteArray &verb, const QString &path, const QJsonObject &body,
-                            const QString &bearer, const QString &operation, bool viaUpstream);
+                            const QString &bearer, const QString &operation, bool viaUpstream,
+                            int captchaRoute = 0);
 
     QNetworkAccessManager m_manager;
     QNetworkAccessManager m_upstreamManager;

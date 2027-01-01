@@ -352,6 +352,11 @@ object Loc {
         "human_error_sub" to "Check your internet and try again",
         "human_retry_v2" to "Try again",
         "human_note" to "This check is only to prevent abuse",
+        "human_next_route" to "Try the next route",
+        "human_unstable_network" to "The network looks unstable and the captcha service did not answer. Routes tried: %s",
+        "human_rate_limited" to "Too many new installs right now; the security check is required.",
+        "human_route_trying" to "Trying route %s to reach the captcha service…",
+        "human_routes_tried" to "Routes tried: %s",
     )
 
     private val FA: Map<String, String> = mapOf(
@@ -646,6 +651,11 @@ object Loc {
         "human_error_sub" to "اینترنت را بررسی و دوباره تلاش کنید",
         "human_retry_v2" to "تلاش دوباره",
         "human_note" to "این بررسی فقط برای جلوگیری از سوءاستفاده است",
+        "human_next_route" to "امتحان راه بعدی",
+        "human_unstable_network" to "نت ناپایداره و سرویس کپچا جواب نداد. راه‌های امتحان‌شده: %s",
+        "human_rate_limited" to "الان نصب‌های تازه زیاده؛ بررسی امنیتی لازمه.",
+        "human_route_trying" to "در حال استفاده از راه %s برای وصل شدن به سرویس کپچا…",
+        "human_routes_tried" to "راه‌های امتحان‌شده: %s",
     )
 }
 

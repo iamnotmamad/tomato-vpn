@@ -17,6 +17,51 @@ Item {
     property string errorText: ""
     property string statusText: qsTr("Loading the human check…")
     property bool handedOff: false
+    // Captcha route chain for unstable networks, evidence order. WARP/MASQUE
+    // failed on the user's network and the bootstrap relay is not deployed,
+    // so neither is claimed as an active route.
+    property var routeNames: ["مستقیم", "مستقیم با کش تازه", "SNI حروف‌قاطی", "اسکریپت کپچا با کش تازه"]
+    property int routeIndex: 0
+    property var triedRoutes: []
+
+    function routeUrl() {
+        if (routeIndex === 1)
+            return "https://zoneblade.com/human-check?theme=dark&fresh=" + Date.now()
+        if (routeIndex === 2)
+            return "https://ZoneBlade.Com/human-check?theme=dark"
+        return "https://zoneblade.com/human-check?theme=dark"
+    }
+    function scriptUrl() {
+        if (routeIndex === 2)
+            return "https://Challenges.Cloudflare.Com/turnstile/v0/api.js?render=explicit"
+        if (routeIndex === 3)
+            return "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&fresh=" + Date.now()
+        return "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit"
+    }
+    function startRoute(index) {
+        routeIndex = Math.max(0, Math.min(index, routeNames.length - 1))
+        var route = routeNames[routeIndex]
+        if (triedRoutes.indexOf(route) < 0)
+            triedRoutes = triedRoutes.concat([route])
+        console.log("در حال استفاده از راه " + route + " برای وصل شدن به سرویس کپچا")
+        phase = "loading"
+        errorText = ""
+        statusText = qsTr("Trying route %1 to reach the captcha service…").arg(route)
+        routeDeadline.restart()
+        view.url = routeUrl()
+    }
+    function failRoute(message) {
+        if (handedOff)
+            return
+        console.log("نتیجه راه " + routeNames[routeIndex] + " برای سرویس کپچا: خطا")
+        routeDeadline.stop()
+        if (routeIndex < routeNames.length - 1) {
+            startRoute(routeIndex + 1)
+        } else {
+            phase = "error"
+            errorText = message + "\n" + qsTr("Routes tried: %1").arg(triedRoutes.join("، "))
+        }
+    }
     property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
 
     readonly property color bgColor: "#100709"
@@ -142,7 +187,7 @@ Item {
                 }
             }
             var s = document.createElement("script");
-            s.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+            s.src = root.scriptUrl();
             s.async = true;
             s.onload = function() { render(); };
             s.onerror = function() {
@@ -417,9 +462,9 @@ Item {
 
                 onLoadingChanged: function(loadRequest) {
                     if (loadRequest.status === WebEngineView.LoadFailedStatus) {
-                        root.phase = "error"
-                        root.errorText = loadRequest.errorString ? loadRequest.errorString : qsTr("The page could not be loaded.")
+                        root.failRoute(loadRequest.errorString ? loadRequest.errorString : qsTr("The page could not be loaded."))
                     } else if (loadRequest.status === WebEngineView.LoadSucceededStatus) {
+                        console.log("نتیجه راه " + root.routeNames[root.routeIndex] + " برای سرویس کپچا: صفحه بارگذاری شد")
                         root.phase = "checking"
                         root.statusText = qsTr("Checking you're human…")
                         view.runJavaScript(root.injectCode(), function() {})
@@ -530,6 +575,20 @@ Item {
     }
 
     Timer {
+        id: routeDeadline
+        interval: 45000
+        repeat: false
+        running: true
+        onTriggered: root.failRoute(qsTr("The human check did not load in time."))
+    }
+
+    Component.onCompleted: {
+        triedRoutes = [routeNames[0]]
+        console.log("در حال استفاده از راه " + routeNames[0] + " برای وصل شدن به سرویس کپچا")
+        statusText = qsTr("Trying route %1 to reach the captcha service…").arg(routeNames[0])
+    }
+
+    Timer {
         interval: 350
         repeat: true
         running: root.phase === "checking" || root.phase === "interactive" || root.phase === "token"
@@ -550,10 +609,10 @@ Item {
                             root.phase = "token"
                             root.statusText = qsTr("Verified. Continuing…")
                             root.handedOff = true
+                            console.log("نتیجه راه " + root.routeNames[root.routeIndex] + " برای سرویس کپچا: موفق، توکن گرفته شد")
                             root.tokenFound(token)
                         } else if (state === "error") {
-                            root.phase = "error"
-                            root.errorText = error.length > 0 ? error : qsTr("The human check failed.")
+                            root.failRoute(error.length > 0 ? error : qsTr("The human check failed."))
                         } else if (state === "interactive") {
                             if (root.phase !== "interactive") {
                                 root.phase = "interactive"

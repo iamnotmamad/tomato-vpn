@@ -41,27 +41,87 @@ class HumanCheckActivity : Activity() {
     private lateinit var webView: WebView
     private lateinit var status: TextView
     private lateinit var retry: TextView
+    private lateinit var nextRoute: TextView
     private lateinit var progress: ProgressBar
     private lateinit var progressWrap: FrameLayout
     private lateinit var errorCard: LinearLayout
     private val handler = Handler(Looper.getMainLooper())
     private var finishedWithToken = false
+    // Captcha route chain for unstable networks, evidence order. WARP/MASQUE
+    // are not in the chain: both failed on Taha's network and the bootstrap
+    // relay is not deployed, so claiming them would only waste his time.
+    private val routeNames = listOf(
+        "مستقیم",
+        "مستقیم با کش تازه",
+        "SNI حروف‌قاطی",
+        "اسکریپت کپچا با کش تازه",
+    )
+    private var routeIndex = 0
+    private val triedRoutes = mutableListOf<String>()
     /** Bumped on retry/error so a stale page state cannot overwrite the UI. */
     private var loadGeneration = 0
     private val deadline: Runnable = object : Runnable {
         override fun run() {
             if (finishedWithToken) return
-            Log.w(TAG, "human-check deadline exceeded, showing retry")
-            loadGeneration++
-            handler.removeCallbacks(poll)
-            setStatus(Loc.t("human_timeout"), true)
+            CaptchaRoutes.logResult(routeNames[routeIndex], "تایم‌اوت")
+            failRoute(Loc.t("human_timeout"))
         }
     }
     private fun armDeadline() {
         handler.removeCallbacks(deadline)
-        // Generous: an interactive challenge needs real user time, but a
-        // wedged Turnstile must not spin on "checking" forever.
-        handler.postDelayed(deadline, 120_000L)
+        // Per route: long enough for an interactive challenge, short enough
+        // that a wedged load walks to the next route instead of spinning.
+        handler.postDelayed(deadline, 45_000L)
+    }
+
+    private fun routeUrl(): String = when (routeIndex) {
+        1 -> CHECK_URL + "&fresh=" + System.currentTimeMillis()
+        2 -> "https://ZoneBlade.Com/human-check?theme=dark"
+        else -> CHECK_URL
+    }
+
+    private fun scriptUrl(): String = when (routeIndex) {
+        2 -> "https://Challenges.Cloudflare.Com/turnstile/v0/api.js?render=explicit"
+        3 -> "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&fresh=" +
+            System.currentTimeMillis()
+        else -> "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit"
+    }
+
+    private fun startRoute(index: Int) {
+        routeIndex = index.coerceIn(0, routeNames.lastIndex)
+        val route = routeNames[routeIndex]
+        if (!triedRoutes.contains(route)) triedRoutes.add(route)
+        CaptchaRoutes.logAttempt(route)
+        retry.visibility = View.GONE
+        nextRoute.visibility = View.GONE
+        errorCard.visibility = View.GONE
+        progressWrap.visibility = View.VISIBLE
+        progress.visibility = View.VISIBLE
+        setStatus(Loc.t("human_route_trying", route), false)
+        loadGeneration++
+        handler.removeCallbacks(poll)
+        armDeadline()
+        if (routeIndex == 1) {
+            webView.clearCache(true)
+            CookieManager.getInstance().removeAllCookies(null)
+        }
+        webView.loadUrl(routeUrl())
+    }
+
+    /** Current route failed: walk to the next one, or show the final error. */
+    private fun failRoute(message: String) {
+        if (finishedWithToken) return
+        loadGeneration++
+        handler.removeCallbacks(poll)
+        handler.removeCallbacks(deadline)
+        if (routeIndex < routeNames.lastIndex) {
+            startRoute(routeIndex + 1)
+        } else {
+            setStatus(
+                message + "\n" + Loc.t("human_routes_tried", triedRoutes.joinToString("، ")),
+                true,
+            )
+        }
     }
 
     private val poll: Runnable = object : Runnable {
@@ -99,13 +159,8 @@ class HumanCheckActivity : Activity() {
                                     "timeout" -> Loc.t("human_timeout")
                                     else -> error.ifEmpty { Loc.t("human_error_default") }
                                 }
-                                // Stop polling: the old page keeps
-                                // reporting this error and would overwrite
-                                // the retry/loading UI every 400ms.
-                                loadGeneration++
-                                handler.removeCallbacks(deadline)
-                                handler.removeCallbacks(poll)
-                                setStatus(message, true)
+                                CaptchaRoutes.logResult(routeNames[routeIndex], "خطا: $error $code")
+                                failRoute(message)
                             }
                         }
                     } catch (_: Throwable) {
@@ -280,7 +335,7 @@ class HumanCheckActivity : Activity() {
                 val uri = request?.url ?: return null
                 if (request.method.equals("GET", ignoreCase = true) &&
                     uri.scheme == "https" &&
-                    uri.host == "zoneblade.com" &&
+                    uri.host.equals("zoneblade.com", ignoreCase = true) &&
                     uri.path == "/human-check"
                 ) {
                     val html = humanCheckHtml()
@@ -303,6 +358,7 @@ class HumanCheckActivity : Activity() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 if (finishedWithToken) return
                 progressWrap.visibility = View.GONE
+                CaptchaRoutes.logResult(routeNames[routeIndex], "صفحه بارگذاری شد")
                 setStatus(Loc.t("human_checking"), false)
                 view?.evaluateJavascript(injectFallbackCode(), null)
                 handler.removeCallbacks(poll)
@@ -316,9 +372,9 @@ class HumanCheckActivity : Activity() {
                 val host = request?.url?.host ?: return true
                 // Keep the challenge in this WebView; navigating away loses
                 // the token. Only our origin + Turnstile may load.
-                val allowed = host == "zoneblade.com" ||
-                    host.endsWith(".zoneblade.com") ||
-                    host == "challenges.cloudflare.com"
+                val allowed = host.equals("zoneblade.com", ignoreCase = true) ||
+                    host.lowercase().endsWith(".zoneblade.com") ||
+                    host.equals("challenges.cloudflare.com", ignoreCase = true)
                 if (!allowed) Log.w(TAG, "human-check blocked navigation to $host")
                 return !allowed
             }
@@ -329,12 +385,12 @@ class HumanCheckActivity : Activity() {
                 errorResponse: WebResourceResponse?,
             ) {
                 if (request?.isForMainFrame == true && !finishedWithToken) {
-                    loadGeneration++
-                    handler.removeCallbacks(poll)
-                    handler.removeCallbacks(deadline)
-                    setStatus(
+                    CaptchaRoutes.logResult(
+                        routeNames[routeIndex],
+                        "خطای HTTP " + (errorResponse?.statusCode ?: 0),
+                    )
+                    failRoute(
                         Loc.t("human_page_not_loaded", "HTTP " + (errorResponse?.statusCode ?: 0)),
-                        true,
                     )
                 }
             }
@@ -347,10 +403,8 @@ class HumanCheckActivity : Activity() {
                 // Never proceed past a TLS error for a captcha origin.
                 handlerSsl?.cancel()
                 if (!finishedWithToken) {
-                    loadGeneration++
-                    handler.removeCallbacks(poll)
-                    handler.removeCallbacks(deadline)
-                    setStatus(Loc.t("human_page_not_loaded", Loc.t("human_network_error")), true)
+                    CaptchaRoutes.logResult(routeNames[routeIndex], "خطای TLS")
+                    failRoute(Loc.t("human_page_not_loaded", Loc.t("human_network_error")))
                 }
             }
 
@@ -360,12 +414,12 @@ class HumanCheckActivity : Activity() {
                 error: WebResourceError?,
             ) {
                 if (request?.isForMainFrame == true && !finishedWithToken) {
-                    loadGeneration++
-                    handler.removeCallbacks(poll)
-                    handler.removeCallbacks(deadline)
-                    setStatus(
+                    CaptchaRoutes.logResult(
+                        routeNames[routeIndex],
+                        "خطای شبکه: " + (error?.description ?: ""),
+                    )
+                    failRoute(
                         Loc.t("human_page_not_loaded", error?.description ?: Loc.t("human_network_error")),
-                        true,
                     )
                 }
             }
@@ -435,23 +489,35 @@ class HumanCheckActivity : Activity() {
         retry.isFocusable = true
         retry.visibility = View.GONE
         retry.setOnClickListener {
-            retry.visibility = View.GONE
-            errorCard.visibility = View.GONE
-            progressWrap.visibility = View.VISIBLE
-            progress.visibility = View.VISIBLE
-            setStatus(Loc.t("human_loading_v2"), false)
-            loadGeneration++
-            handler.removeCallbacks(poll)
-            armDeadline()
-            webView.evaluateJavascript(
-                "window.__zbHumanState='checking';window.__zbHumanToken='';window.__zbHumanError='';window.__zbHumanCode='';",
-                null,
-            )
-            webView.loadUrl(CHECK_URL)
+            triedRoutes.clear()
+            startRoute(0)
         }
         root.addView(
             retry,
             LinearLayout.LayoutParams(-1, dp(56)).apply { topMargin = dp(16) },
+        )
+
+        nextRoute = TextView(this)
+        nextRoute.text = Loc.t("human_next_route")
+        nextRoute.setTextColor(text)
+        nextRoute.setTextSize(15f)
+        nextRoute.typeface = Fonts.bold(this)
+        nextRoute.gravity = Gravity.CENTER
+        nextRoute.includeFontPadding = false
+        nextRoute.background = rounded(panel, 16, border)
+        nextRoute.isClickable = true
+        nextRoute.isFocusable = true
+        nextRoute.visibility = View.GONE
+        nextRoute.setOnClickListener {
+            if (routeIndex < routeNames.lastIndex) startRoute(routeIndex + 1)
+            else {
+                triedRoutes.clear()
+                startRoute(0)
+            }
+        }
+        root.addView(
+            nextRoute,
+            LinearLayout.LayoutParams(-1, dp(52)).apply { topMargin = dp(10) },
         )
 
         val noteRow = LinearLayout(this)
@@ -476,8 +542,7 @@ class HumanCheckActivity : Activity() {
         // Real WebView UA kept (Turnstile rejects spoofed/inconsistent UAs);
         // logged so a 600xxx error can be correlated with the WebView build.
         Log.i(TAG, "human-check loading ua=" + webView.settings.userAgentString)
-        armDeadline()
-        webView.loadUrl(CHECK_URL)
+        startRoute(0)
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density + 0.5f).toInt()
@@ -486,6 +551,9 @@ class HumanCheckActivity : Activity() {
         if (finishedWithToken) return
         status.text = message
         retry.visibility = if (showRetry) View.VISIBLE else View.GONE
+        if (::nextRoute.isInitialized) {
+            nextRoute.visibility = if (showRetry) View.VISIBLE else View.GONE
+        }
         if (::errorCard.isInitialized) {
             errorCard.visibility = if (showRetry) View.VISIBLE else View.GONE
         }
@@ -497,6 +565,7 @@ class HumanCheckActivity : Activity() {
         if (finishedWithToken || clean.isEmpty()) return
         finishedWithToken = true
         Log.i(TAG, "human-check token received len=${clean.length}")
+        CaptchaRoutes.logResult(routeNames[routeIndex], "موفق، توکن گرفته شد")
         handler.removeCallbacks(poll)
         handler.removeCallbacks(deadline)
         setResult(RESULT_OK, Intent().putExtra(EXTRA_TOKEN, clean))
@@ -631,7 +700,7 @@ class HumanCheckActivity : Activity() {
           }
 
           var script = document.createElement("script");
-          script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+          script.src = "${scriptUrl()}";
           script.async = true;
           script.onload = function() { render(); };
           script.onerror = function() { setError("script", ""); };
@@ -741,7 +810,7 @@ class HumanCheckActivity : Activity() {
                 }
             }
             var s = document.createElement("script");
-            s.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+            s.src = "${scriptUrl()}";
             s.async = true;
             s.onload = function() { render(); };
             s.onerror = function() {
