@@ -567,6 +567,16 @@ QJsonObject buildSingBoxConfig(const QString &mode, const Session &session, cons
     if (hasUpstream)
         outbound.insert("detour", "upstream");
 
+    // TUN mode follows the Arman VPN / V2Ray client shape: the TUN device
+    // captures all system traffic and hands it to Tomato's own local proxy
+    // server (the mixed inbound below), which then dials the gateway. The
+    // local hop keeps the TUN stack from dialing the gateway itself, where
+    // on Windows the auto-detected outbound interface can be another VPN's
+    // virtual adapter and the gateway connection loops or never leaves.
+    const bool tunViaLocalProxy = tun && proxyPort > 0;
+    const bool needsDirectBootstrap = tun && (hasUpstream ? !upstreamPinned : !gatewayPinned);
+    const bool needsUpstreamBootstrap = tun && hasUpstream && !gatewayPinned;
+
     QJsonArray outbounds;
     outbounds.append(outbound);
     if (hasUpstream) {
@@ -587,6 +597,11 @@ QJsonObject buildSingBoxConfig(const QString &mode, const Session &session, cons
             hop.insert("domain_resolver", "bootstrap");
         outbounds.append(hop);
     }
+    if (tunViaLocalProxy) {
+        outbounds.append(QJsonObject{{"type", "socks"}, {"tag", "local-proxy"},
+                                     {"server", "127.0.0.1"}, {"server_port", proxyPort},
+                                     {"version", "5"}});
+    }
     if (tun || hasBypass)
         outbounds.append(QJsonObject{{"type", "direct"}, {"tag", "direct"}});
 
@@ -603,9 +618,42 @@ QJsonObject buildSingBoxConfig(const QString &mode, const Session &session, cons
 
     QJsonArray inbounds;
     if (tun) {
+        // Keep sing-box's own gateway/upstream/bootstrap connections out of
+        // the TUN routes at the OS level, not only via auto_detect_interface:
+        // on a Windows machine with several virtual adapters (another VPN,
+        // Hyper-V, VMware) interface auto-detection can bind the gateway
+        // dial to the wrong adapter and TUN then captures its own upstream.
+        // LAN ranges stay on the physical network, matching the private-IP
+        // direct rule below.
+        QJsonArray routeExclude{"192.168.0.0/16", "fc00::/7"};
+        auto excludeAddress = [&routeExclude](const QString &address) {
+            QHostAddress parsed;
+            if (address.isEmpty() || !parsed.setAddress(address))
+                return;
+            const QString cidr = address + (parsed.protocol() == QAbstractSocket::IPv6Protocol
+                                                ? QStringLiteral("/128")
+                                                : QStringLiteral("/32"));
+            if (!routeExclude.contains(cidr))
+                routeExclude.append(cidr);
+        };
+        excludeAddress(gatewayAddress);
+        if (hasUpstream)
+            excludeAddress(upstreamAddress);
+        if (needsDirectBootstrap)
+            excludeAddress(QStringLiteral("1.1.1.1"));
         inbounds.append(QJsonObject{
-            {"type", "tun"}, {"tag", "tun-in"}, {"address", QJsonArray{"172.31.255.1/30"}},
-            {"auto_route", true}, {"strict_route", options.tunStrictRoute}, {"mtu", mtu}, {"stack", stack}});
+            {"type", "tun"}, {"tag", "tun-in"},
+            // Both families: without an IPv6 TUN address, IPv6-capable
+            // networks bypass the tunnel (or strict_route blackholes them)
+            // and apps that prefer IPv6 never connect through the VPN.
+            {"address", QJsonArray{"172.31.255.1/30", "fdfe:dcba:9876::1/126"}},
+            {"auto_route", true}, {"strict_route", options.tunStrictRoute},
+            {"route_exclude_address", routeExclude}, {"mtu", mtu}, {"stack", stack}});
+        if (tunViaLocalProxy) {
+            inbounds.append(QJsonObject{
+                {"type", "mixed"}, {"tag", "mixed-in"}, {"listen", "127.0.0.1"},
+                {"listen_port", proxyPort}});
+        }
     } else {
         const QString inbound = proxyInbound.trimmed().toLower();
         if (inbound == "http") {
@@ -660,6 +708,14 @@ QJsonObject buildSingBoxConfig(const QString &mode, const Session &session, cons
                                  {"outbound", "direct"}});
     if (tun)
         rules.append(QJsonObject{{"ip_is_private", true}, {"outbound", "direct"}});
+    if (tunViaLocalProxy) {
+        // Traffic that arrived through the local proxy server goes straight
+        // to the gateway; everything else from the TUN falls through to the
+        // local proxy as the final outbound. Without this rule the local
+        // proxy's own traffic would loop back into itself forever. Bypass
+        // and private-IP rules above still apply to local proxy clients.
+        rules.append(QJsonObject{{"inbound", QJsonArray{"mixed-in"}}, {"outbound", "zb"}});
+    }
 
     const QString requestedLogLevel = options.logLevel.trimmed().toLower();
     const QString logLevel = QStringList{"error", "warn", "info", "debug"}.contains(requestedLogLevel)
@@ -676,8 +732,6 @@ QJsonObject buildSingBoxConfig(const QString &mode, const Session &session, cons
     if (tun) {
         const DnsProvider provider = dnsProvider(options.dnsProvider);
         QJsonArray dnsServers;
-        const bool needsDirectBootstrap = hasUpstream ? !upstreamPinned : !gatewayPinned;
-        const bool needsUpstreamBootstrap = hasUpstream && !gatewayPinned;
         if (needsDirectBootstrap) {
             dnsServers.append(QJsonObject{
                 {"type", "https"}, {"tag", "bootstrap"}, {"server", "1.1.1.1"},
@@ -703,7 +757,7 @@ QJsonObject buildSingBoxConfig(const QString &mode, const Session &session, cons
         QJsonObject route{{"auto_detect_interface", true},
                           {"default_domain_resolver", defaultResolver},
                           {"rules", rules},
-                          {"final", "zb"}};
+                          {"final", tunViaLocalProxy ? "local-proxy" : "zb"}};
         if (!bypassProcesses.isEmpty())
             route.insert("find_process", true);
         config.insert("route", route);

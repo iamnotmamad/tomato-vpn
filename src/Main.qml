@@ -99,7 +99,7 @@ ApplicationWindow {
                                            : backend.connectionState === "connecting" ? qsTr("Connecting…")
                                            : qsTr("Not connected")
     readonly property string problemReason: backend.exitError.length > 0 ? backend.exitError
-                                          : qsTr("The server did not respond within 10 seconds. Check your internet connection.")
+                                          : qsTr("The server did not respond within 30 seconds. Check your internet connection.")
     readonly property color stateColor: stateKey === "connected" ? accentGreen
                                       : stateKey === "problem" ? dangerColor
                                       : stateKey === "connecting" ? accentColor : softColor

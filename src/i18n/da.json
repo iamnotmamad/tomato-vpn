@@ -199,7 +199,7 @@
   "The human check needs Microsoft Edge WebView2 Runtime. Install it and try again.": "Menneskekontrollen kræver Microsoft Edge WebView2 Runtime. Installer den, og prøv igen.",
   "The human check needs Qt WebEngine, which is not installed.": "Menneskekontrollen kræver Qt WebEngine, som ikke er installeret.",
   "The page could not be loaded.": "Siden kunne ikke indlæses.",
-  "The server did not respond within 10 seconds. Check your internet connection.": "Serveren svarede ikke inden for 10 sekunder. Tjek din internetforbindelse.",
+  "The server did not respond within 30 seconds. Check your internet connection.": "Serveren svarede ikke inden for 30 sekunder. Tjek din internetforbindelse.",
   "The session expired. Verify you're human again.": "Sessionen er udløbet. Bekræft, at du er et menneske, igen.",
   "The sing-box config has no Clash API section.": "Sing-box-konfigurationen har ingen Clash API-sektion.",
   "The sing-box config is not valid JSON.": "Sing-box-konfigurationen er ikke gyldig JSON.",

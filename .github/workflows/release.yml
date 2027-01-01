@@ -310,7 +310,7 @@ jobs:
           python - "$archive" <<'PY'
           import sys, zipfile
           required = [
-              "zoneblade.exe", "sing-box.exe", "libcronet.dll",
+              "zoneblade.exe", "sing-box.exe", "wintun.dll", "libcronet.dll",
               "LICENSE", "LICENSE-sing-box.txt", "Qt6Core.dll",
               "platforms/qwindows.dll",
           ]

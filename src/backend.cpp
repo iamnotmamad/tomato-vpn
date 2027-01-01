@@ -1674,13 +1674,14 @@ bool Backend::pickPorts(int &proxyPort, int &apiPort) {
     };
     proxyPort = 0;
     apiPort = 0;
-    if (m_mode == "proxy") {
-        proxyPort = near(m_configuredPort);
-        if (proxyPort == 0)
-            return false;
-    }
-    // TUN mode does not publish a loopback proxy listener, but sing-box still
-    // needs the Clash API on a free port distinct from any configured port.
+    // Both modes publish the loopback proxy server: in TUN mode all system
+    // traffic captured by the TUN device is handed to this local proxy,
+    // which dials the gateway (the Arman VPN / V2Ray client shape).
+    proxyPort = near(m_configuredPort);
+    if (proxyPort == 0)
+        return false;
+    // sing-box also needs the Clash API on a free port distinct from the
+    // proxy port.
     for (int attempt = 0; attempt < 20; ++attempt) {
         QTcpServer probe;
         if (!probe.listen(QHostAddress::LocalHost, 0))
@@ -1744,7 +1745,7 @@ void Backend::startEngine() {
         setStatus("disconnected", tr("Not connected"));
         return;
     }
-    m_activeProxyPort = m_mode == "proxy" ? proxyPort : 0;
+    m_activeProxyPort = proxyPort;
     m_activeApiPort = apiPort;
     m_tunHostCache.clear();
     m_apiSecret.clear();
@@ -1769,7 +1770,7 @@ void Backend::onEngineRunning() {
     m_bindRetryPending = false;
     setError(QString());
     setStatus("connecting", tr("Connecting to %1…").arg(zb::countryName(m_country)));
-    QTimer::singleShot(10000, this, [this] {
+    QTimer::singleShot(30000, this, [this] {
         if (m_connectionState == "connecting" && m_exitIp.isEmpty())
             setStatus("problem", tr("Connection problem"));
     });
@@ -1896,7 +1897,11 @@ void Backend::checkExitIp() {
     m_ipChecking = true;
     m_exitError.clear();
     m_exitLatencyMs = -1;
-    m_exitRetryLeft = 1;
+    // The gateway can take several seconds to accept its first connection,
+    // and in TUN mode the routes/DNS may still be settling when the engine
+    // first answers. Keep checking for a while instead of declaring the
+    // connection dead after one or two attempts.
+    m_exitRetryLeft = connected() ? 2 : 10;
     if (m_exitReply) {
         m_exitReply->disconnect(this);
         m_exitReply->abort();
@@ -1905,29 +1910,30 @@ void Backend::checkExitIp() {
     }
     emit statusChanged();
 
-    if (m_connectionState != "connected" && m_connectionState != "connecting") {
+    if (!connected() && !connecting()) {
         m_ipChecking = false;
         emit statusChanged();
         return;
     }
-    if (m_mode == "proxy") {
-        if (m_activeProxyPort <= 0) {
-            m_ipChecking = false;
-            emit statusChanged();
-            return;
-        }
-        const QNetworkProxy::ProxyType proxyType =
-            m_proxyInbound == "socks5" ? QNetworkProxy::Socks5Proxy : QNetworkProxy::HttpProxy;
-        m_exitNam->setProxy(QNetworkProxy(proxyType, "127.0.0.1",
-                                          static_cast<quint16>(m_activeProxyPort)));
-    } else {
-        m_exitNam->setProxy(QNetworkProxy(QNetworkProxy::NoProxy));
+    // Verify through Tomato's own local proxy server in both modes. In TUN
+    // mode that is exactly the path system traffic takes (TUN -> local
+    // proxy -> gateway), and it avoids racing the OS route/DNS changes or
+    // reading a stale direct connection as proof of the tunnel.
+    if (m_activeProxyPort <= 0) {
+        m_ipChecking = false;
+        emit statusChanged();
+        return;
     }
+    const QNetworkProxy::ProxyType proxyType =
+        (m_mode == "proxy" && m_proxyInbound == "socks5") ? QNetworkProxy::Socks5Proxy
+                                                          : QNetworkProxy::HttpProxy;
+    m_exitNam->setProxy(QNetworkProxy(proxyType, "127.0.0.1",
+                                      static_cast<quint16>(m_activeProxyPort)));
     requestExitCheck(seq);
 }
 
 void Backend::requestExitCheck(quint64 seq) {
-    if (seq != m_exitCheckSeq || (m_connectionState != "connected" && m_connectionState != "connecting"))
+    if (seq != m_exitCheckSeq || (!connected() && !connecting()))
         return;
     // sing-box restarts its listeners when it reloads a config, which closes
     // any pooled proxy connections, so never reuse a connection here.
@@ -1958,9 +1964,9 @@ void Backend::requestExitCheck(quint64 seq) {
                 || reply->error() == QNetworkReply::TemporaryNetworkFailureError
                 || reply->error() == QNetworkReply::NetworkSessionFailedError
                 || status == 502 || status == 503 || status == 504;
-            if (transient && m_exitRetryLeft > 0 && (m_connectionState == "connected" || m_connectionState == "connecting")) {
+            if ((transient || connecting()) && m_exitRetryLeft > 0 && (connected() || connecting())) {
                 --m_exitRetryLeft;
-                requestExitCheck(seq);
+                QTimer::singleShot(2000, this, [this, seq] { requestExitCheck(seq); });
                 return;
             }
             m_ipChecking = false;

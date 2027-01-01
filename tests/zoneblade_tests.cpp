@@ -815,15 +815,28 @@ private slots:
         session.deviceId = "dev-1";
         session.accessToken = "token-abc";
         session.refreshToken = "rt";
-        const QJsonObject config = zb::buildSingBoxConfig("tun", session, "DE", 0, "mixed", 19092, "secret");
+        const QJsonObject config = zb::buildSingBoxConfig("tun", session, "DE", 17890, "mixed", 19092, "secret");
         const QJsonArray inbounds = config.value("inbounds").toArray();
-        QCOMPARE(inbounds.size(), 1);
+        // TUN captures system traffic and hands it to Tomato's own local
+        // proxy server, like Arman VPN and the V2Ray clients.
+        QCOMPARE(inbounds.size(), 2);
+        const QJsonObject localProxyInbound = inbounds.at(1).toObject();
+        QCOMPARE(localProxyInbound.value("type").toString(), QString("mixed"));
+        QCOMPARE(localProxyInbound.value("tag").toString(), QString("mixed-in"));
+        QCOMPARE(localProxyInbound.value("listen").toString(), QString("127.0.0.1"));
+        QCOMPARE(localProxyInbound.value("listen_port").toInt(), 17890);
         const QJsonObject inbound = inbounds.at(0).toObject();
         QCOMPARE(inbound.value("type").toString(), QString("tun"));
         QVERIFY(inbound.value("auto_route").toBool());
         QVERIFY(inbound.value("strict_route").toBool());
         QCOMPARE(inbound.value("stack").toString(), QString("gvisor"));
         QVERIFY(inbound.value("address").toArray().contains("172.31.255.1/30"));
+        QVERIFY(inbound.value("address").toArray().contains("fdfe:dcba:9876::1/126"));
+        // The bootstrap resolver and LAN stay outside the TUN routes so
+        // sing-box's own upstream connections can never loop into the TUN.
+        const QJsonArray routeExclude = inbound.value("route_exclude_address").toArray();
+        QVERIFY(routeExclude.contains("1.1.1.1/32"));
+        QVERIFY(routeExclude.contains("192.168.0.0/16"));
         // Linux firewalls with default-deny INPUT block the system/mixed
         // stack's loopback handshake, so Linux always emits gVisor.
         zb::VpnOptions mixedStack;
@@ -839,25 +852,32 @@ private slots:
 #endif
 
         const QJsonArray outbounds = config.value("outbounds").toArray();
-        QCOMPARE(outbounds.size(), 2);
+        QCOMPARE(outbounds.size(), 3);
         QCOMPARE(outbounds.at(0).toObject().value("type").toString(), QString("http"));
         // TUN resolves the gateway through the fixed-IP DoH bootstrap rather
         // than the host resolver, which may be this tunnel or another VPN's
         // fake-IP resolver.
         QCOMPARE(outbounds.at(0).toObject().value("domain_resolver").toString(), QString("bootstrap"));
-        QCOMPARE(outbounds.at(1).toObject().value("type").toString(), QString("direct"));
+        QCOMPARE(outbounds.at(1).toObject().value("tag").toString(), QString("local-proxy"));
+        QCOMPARE(outbounds.at(1).toObject().value("type").toString(), QString("socks"));
+        QCOMPARE(outbounds.at(1).toObject().value("server").toString(), QString("127.0.0.1"));
+        QCOMPARE(outbounds.at(1).toObject().value("server_port").toInt(), 17890);
+        QCOMPARE(outbounds.at(2).toObject().value("type").toString(), QString("direct"));
 
         const QJsonObject route = config.value("route").toObject();
-        QCOMPARE(route.value("final").toString(), QString("zb"));
+        QCOMPARE(route.value("final").toString(), QString("local-proxy"));
         QCOMPARE(route.value("default_domain_resolver").toString(), QString("bootstrap"));
         QVERIFY(route.value("auto_detect_interface").toBool());
         const QJsonArray rules = route.value("rules").toArray();
-        QCOMPARE(rules.size(), 3);
+        QCOMPARE(rules.size(), 4);
         QCOMPARE(rules.at(0).toObject().value("action").toString(), QString("sniff"));
         QCOMPARE(rules.at(1).toObject().value("protocol").toString(), QString("dns"));
         QCOMPARE(rules.at(1).toObject().value("action").toString(), QString("hijack-dns"));
         QVERIFY(rules.at(2).toObject().value("ip_is_private").toBool());
         QCOMPARE(rules.at(2).toObject().value("outbound").toString(), QString("direct"));
+        // Local proxy traffic goes to the gateway, never back into itself.
+        QCOMPARE(rules.at(3).toObject().value("inbound").toArray(), QJsonArray({"mixed-in"}));
+        QCOMPARE(rules.at(3).toObject().value("outbound").toString(), QString("zb"));
 
         const QJsonObject dns = config.value("dns").toObject();
         QCOMPARE(dns.value("final").toString(), QString("doh"));
@@ -893,6 +913,10 @@ private slots:
         QCOMPARE(pinnedDnsServers.at(0).toObject().value("tag").toString(), QString("doh"));
         QCOMPARE(pinned.value("route").toObject().value("default_domain_resolver").toString(),
                  QString("doh"));
+        const QJsonArray pinnedExclude = pinned.value("inbounds").toArray().at(0).toObject()
+                                             .value("route_exclude_address").toArray();
+        QVERIFY(pinnedExclude.contains("63.183.77.25/32"));
+        QVERIFY(!pinnedExclude.contains("1.1.1.1/32"));
     }
 
     void localUpstreamProcessDetection() {
@@ -962,9 +986,9 @@ private slots:
         tunOptions.dnsProvider = "google";
         tunOptions.bypassList = "intranet.example, 192.168.10.0/24";
         tunOptions.tunBypassProcessNames = {"arman-vpn-core", " shadow-socks ", ""};
-        const QJsonObject tun = zb::buildSingBoxConfig("tun", session, "GB", 0, "mixed", 19090, "secret", tunOptions);
+        const QJsonObject tun = zb::buildSingBoxConfig("tun", session, "GB", 17890, "mixed", 19090, "secret", tunOptions);
         const QJsonArray tunOutbounds = tun.value("outbounds").toArray();
-        QCOMPARE(tunOutbounds.size(), 3);
+        QCOMPARE(tunOutbounds.size(), 4);
         QCOMPARE(tunOutbounds.at(0).toObject().value("detour").toString(), QString("upstream"));
         QCOMPARE(tunOutbounds.at(0).toObject().value("domain_resolver").toString(), QString("zb-bootstrap"));
         const QJsonObject httpsHop = tunOutbounds.at(1).toObject();
@@ -974,7 +998,8 @@ private slots:
         QCOMPARE(httpsHop.value("username").toString(), QString("user"));
         QCOMPARE(httpsHop.value("password").toString(), QString("pw"));
         QCOMPARE(httpsHop.value("domain_resolver").toString(), QString("bootstrap"));
-        QCOMPARE(tunOutbounds.at(2).toObject().value("type").toString(), QString("direct"));
+        QCOMPARE(tunOutbounds.at(2).toObject().value("tag").toString(), QString("local-proxy"));
+        QCOMPARE(tunOutbounds.at(3).toObject().value("type").toString(), QString("direct"));
 
         const QJsonObject dns = tun.value("dns").toObject();
         QCOMPARE(dns.value("strategy").toString(), QString("ipv4_only"));
@@ -994,7 +1019,7 @@ private slots:
         const QJsonObject tunRoute = tun.value("route").toObject();
         QVERIFY(tunRoute.value("find_process").toBool());
         const QJsonArray tunRules = tunRoute.value("rules").toArray();
-        QCOMPARE(tunRules.size(), 8);
+        QCOMPARE(tunRules.size(), 9);
         QCOMPARE(tunRules.at(0).toObject().value("action").toString(), QString("sniff"));
         QCOMPARE(tunRules.at(1).toObject().value("process_name").toArray(),
                  QJsonArray({"arman-vpn-core", "shadow-socks"}));
@@ -1008,6 +1033,9 @@ private slots:
         QCOMPARE(tunRules.at(6).toObject().value("ip_cidr").toArray(), QJsonArray({"192.168.10.0/24"}));
         QCOMPARE(tunRules.at(7).toObject().value("ip_is_private").toBool(), true);
         QCOMPARE(tunRules.at(7).toObject().value("outbound").toString(), QString("direct"));
+        QCOMPARE(tunRules.at(8).toObject().value("inbound").toArray(), QJsonArray({"mixed-in"}));
+        QCOMPARE(tunRules.at(8).toObject().value("outbound").toString(), QString("zb"));
+        QCOMPARE(tunRoute.value("final").toString(), QString("local-proxy"));
 
         // Pinning both gateway and upstream IPs removes all bootstrap DNS
         // dependencies while preserving hostnames for TLS SNI.
